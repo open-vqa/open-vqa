@@ -151,8 +151,6 @@ cells. Each demo plots the objective value of every evaluation.
 VQE(
     hamiltonian: str = "H2",
     ansatz: str = "ryrz",
-    embedding: str = None,
-    feature_map: str = None,
     optimizer: str = "cobyla",           # NEW: Now supports 4 optimizers
     max_iterations: int = 100,
     n_layers: int = 2,
@@ -170,8 +168,6 @@ QAOA(
     max_iterations: int = 50,
     p: int = 1,
     ansatz: str = None,
-    embedding: str = None,
-    feature_map: str = None,
     optimizer_options: dict = None,      # NEW: Optimizer-specific options
 )
 ```

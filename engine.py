@@ -136,7 +136,6 @@ class VQA_myQLM:
         shots: int = 0,
         seed: Optional[int] = None,
         verbose: bool = False,
-        use_pennylane_via_qlm: bool = False,
         raise_on_error: bool = True,
     ):
         # Validate inputs before anything is built or submitted
@@ -156,7 +155,6 @@ class VQA_myQLM:
         self.shots = shots
         self.seed = seed
         self.verbose = verbose
-        self.use_pennylane_via_qlm = use_pennylane_via_qlm
         self.raise_on_error = raise_on_error
         
         # Initialize QPU (used for non-PennyLane backends)
@@ -193,14 +191,8 @@ class VQA_myQLM:
         start_time = time.time()
         
         try:
-            # Run the algorithm. If configured to convert PennyLane templates to
-            # QLM jobs (`use_pennylane_via_qlm`), prefer that execution path when
-            # the algorithm provides it. Otherwise, if the engine is configured
-            # with a PennyLane backend and the algorithm supports direct
-            # PennyLane execution, use that. Fallback to the QLM execution path.
-            if self.use_pennylane_via_qlm and hasattr(algorithm, 'execute_pennylane_via_qlm'):
-                results = algorithm.execute_pennylane_via_qlm(self)
-            elif self.is_pennylane and hasattr(algorithm, 'execute_pennylane'):
+            # backend="pennylane" runs the algorithm's PennyLane path; otherwise myQLM
+            if self.is_pennylane and hasattr(algorithm, 'execute_pennylane'):
                 results = algorithm.execute_pennylane(self)
             else:
                 results = algorithm.execute(self, self.qpu)

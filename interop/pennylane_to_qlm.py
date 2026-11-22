@@ -1,20 +1,16 @@
-"""Simple Pennylane -> Qiskit circuit builders for common templates.
+"""Qiskit versions of PennyLane-style ansatz templates.
 
-This module provides small, explicit mappings for a handful of PennyLane
-templates to equivalent Qiskit `QuantumCircuit` constructions. The goal is
-to allow executing PennyLane-style templates via the existing QLM path by
-producing a Qiskit circuit which can then be converted with
-`qat.interop.qiskit.qiskit_to_qlm`.
+These hand-written Qiskit circuits follow the structure of three PennyLane
+templates (StronglyEntanglingLayers, BasicEntanglerLayers, RandomLayers) so
+they can run on myQLM through ``qat.interop.qiskit.qiskit_to_qlm``. They are
+not the exact PennyLane circuits; with backend="pennylane" the real PennyLane
+templates run.
 
-This is not a full reimplementation of all PennyLane templates; it provides
-useful common templates (StronglyEntanglingLayers, BasicEntanglerLayers,
-AngleEmbedding, AmplitudeEmbedding, RandomLayers) with parameter counts so
-the notebook can display expected parameter sizes.
+Data encodings (feature maps and embeddings) are in ``openvqa.quantum_ml``.
 """
 from typing import Tuple, List
 from qiskit import QuantumCircuit
 from qiskit.circuit import Parameter
-import numpy as np
 
 
 def available_templates() -> List[str]:
@@ -23,16 +19,6 @@ def available_templates() -> List[str]:
         "StronglyEntanglingLayers",
         "BasicEntanglerLayers",
         "RandomLayers",
-    ]
-
-
-def available_embeddings() -> List[str]:
-    """PennyLane-style embeddings (data encoding, not a trainable ansatz)."""
-    return [
-        "AngleEmbedding",
-        "AmplitudeEmbedding",
-        "BasisEmbedding",
-        "DisplacementEmbedding",
     ]
 
 
@@ -90,75 +76,15 @@ def random_layers_qiskit(n_qubits: int, n_layers: int) -> Tuple[QuantumCircuit, 
     return qc, n_params
 
 
-def angle_embedding_qiskit(n_qubits: int) -> Tuple[QuantumCircuit, int]:
-    qc = QuantumCircuit(n_qubits)
-    # AngleEmbedding typically uses one parameter per wire
-    for q in range(n_qubits):
-        qc.ry(0.0, q)
-    return qc, n_qubits
-
-
-def basis_embedding_qiskit(n_qubits: int) -> Tuple[QuantumCircuit, int]:
-    qc = QuantumCircuit(n_qubits)
-    # BasisEmbedding encodes binary strings, no parameters
-    return qc, 0
-
-
-def displacement_embedding_qiskit(n_qubits: int) -> Tuple[QuantumCircuit, int]:
-    qc = QuantumCircuit(n_qubits)
-    # DisplacementEmbedding for continuous-variable, but for qubits, approximate with RY
-    for q in range(n_qubits):
-        qc.ry(0.0, q)
-        qc.rz(0.0, q)
-    return qc, 2 * n_qubits
-
-
-def amplitude_embedding_qiskit(n_qubits: int) -> Tuple[QuantumCircuit, int]:
-    qc = QuantumCircuit(n_qubits)
-    # AmplitudeEmbedding maps a statevector into the circuit: use Initialize
-    # in Qiskit if desired. Parameter count is 0 for trainable parameters.
-    return qc, 0
-
-
 def template_to_qiskit(name: str, n_qubits: int, n_layers: int = 1) -> Tuple[QuantumCircuit, int]:
-    name = name or ""
-    key = name.lower()
-    if key == "stronglyentanglinglayers" or key == "stronglyentanglinglayers":
+    """Build the Qiskit version of a PennyLane-style ansatz template."""
+    key = (name or "").lower()
+    if key == "stronglyentanglinglayers":
         return strongly_entangling_layers_qiskit(n_qubits, n_layers)
-    if key == "basicentanglerlayers" or key == "basicentanglerlayers":
+    if key == "basicentanglerlayers":
         return basic_entangler_layers_qiskit(n_qubits, n_layers)
     if key == "randomlayers":
         return random_layers_qiskit(n_qubits, n_layers)
-    if key == "angleembedding":
-        return angle_embedding_qiskit(n_qubits)
-    if key == "amplitudeembedding":
-        return amplitude_embedding_qiskit(n_qubits)
-    if key == "basisembedding":
-        return basis_embedding_qiskit(n_qubits)
-    if key == "displacementembedding":
-        return displacement_embedding_qiskit(n_qubits)
 
     # No silent fallback: an unknown name must not become a circuit without parameters
-    raise ValueError(
-        f"Unknown PennyLane template {name!r}. "
-        f"Choose from: {available_templates() + available_embeddings()}"
-    )
-
-
-def build_vqe_circuit_qiskit(embedding_name: str, ansatz_name: str, n_qubits: int, n_layers: int = 1) -> Tuple[QuantumCircuit, int]:
-    """Build a full VQE circuit: embedding + ansatz."""
-    qc = QuantumCircuit(n_qubits)
-    total_params = 0
-    
-    # Add embedding
-    if embedding_name:
-        embed_qc, embed_params = template_to_qiskit(embedding_name, n_qubits, 1)  # embeddings don't have layers
-        qc.compose(embed_qc, inplace=True)
-        total_params += embed_params
-    
-    # Add ansatz
-    ansatz_qc, ansatz_params = template_to_qiskit(ansatz_name, n_qubits, n_layers)
-    qc.compose(ansatz_qc, inplace=True)
-    total_params += ansatz_params
-    
-    return qc, total_params
+    raise ValueError(f"Unknown PennyLane template {name!r}. Choose from: {available_templates()}")

@@ -130,6 +130,7 @@ openvqa/
 │   └── qaoa.py           # QAOA algorithm
 ├── interop/
 │   └── pennylane_to_qlm.py  # Qiskit versions of PennyLane templates
+├── quantum_ml/           # Data encodings for quantum machine learning
 ├── mathematical_tools/   # Adam optimizer, optimizer names
 ├── examples/             # Demo notebooks (one settings cell)
 └── tutorial/             # Tutorial notebooks
@@ -161,7 +162,6 @@ Variational Quantum Eigensolver for ground state energy computation.
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
 - `n_layers` (int): Number of ansatz layers
-- `feature_map`, `embedding` (str): Optional data-encoding circuits; VQE treats their inputs as extra trainable parameters
 - `optimizer_options` (dict): e.g. `{"learning_rate": 0.05}` for Adam
 
 **Methods:**
@@ -178,8 +178,8 @@ Quantum Approximate Optimization Algorithm for combinatorial problems.
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
 - `p` (int): QAOA depth (layers)
-- `ansatz`, `feature_map` (str): Optional; replace the standard QAOA circuit or its
-  initial Hadamards (myQLM path only). Names are checked when `QAOA(...)` is created
+- `ansatz` (str): Optional; replaces the standard QAOA circuit with a general-purpose
+  one (myQLM path only). Names are checked when `QAOA(...)` is created
 
 Assign `algorithm.graph` (a networkx graph with nodes `0..graph_size-1`) before
 running to use a fixed graph; otherwise a random weighted complete graph is
@@ -244,6 +244,29 @@ only `ryrz` and the PennyLane templates are available.
 | **Nelder-Mead** | SciPy, via myQLM | Simplex-based; needs many iterations |
 | **BFGS** | SciPy, via myQLM | Quasi-Newton with numerical gradients; fast with `shots=0`, stalls on sampling noise |
 | **Adam** | OpenVQA `AdamOptimizer` on PennyLane `default.qubit` | Finite-difference gradients, fixed number of steps; `ryrz` and PennyLane templates only |
+
+## Data Encodings for Quantum Machine Learning
+
+Feature maps and embeddings turn an input vector x into a quantum state. They
+belong to quantum machine learning (kernels, QNNs, classifiers), not to VQE or
+QAOA, which have no input data. They are in `openvqa.quantum_ml`, always take x
+explicitly, and never treat it as a trainable parameter.
+
+| Function | Returns | Names |
+|----------|---------|-------|
+| `feature_map(name, n_features, reps=2)` | Qiskit circuit with unbound data parameters (`circuit.ordered_parameters`) | `PauliFeatureMap`, `ZZFeatureMap`, `ZFeatureMap` |
+| `encode(name, x, reps=2)` | The same circuit with x bound, decomposed and ready for `qiskit_to_qlm` | same |
+| `embed(name, x, wires, **kwargs)` | Applies a PennyLane embedding inside a QNode | `AngleEmbedding`, `AmplitudeEmbedding`, `BasisEmbedding`, `IQPEmbedding` |
+
+```python
+import numpy as np
+from qiskit.quantum_info import Statevector
+from openvqa.quantum_ml import encode
+
+# Fidelity kernel between two inputs: K(x, y) = |<phi(x)|phi(y)>|^2
+x, y = np.array([0.1, 0.7]), np.array([0.4, 0.2])
+k = abs(Statevector(encode("ZZFeatureMap", x)).inner(Statevector(encode("ZZFeatureMap", y)))) ** 2
+```
 
 ## Advanced Usage
 

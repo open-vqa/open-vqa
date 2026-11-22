@@ -13,7 +13,7 @@ import networkx as nx
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import VQAResults, record_optimizer_metadata
-from openvqa.interop.pennylane_to_qlm import available_templates
+from openvqa.interop.pennylane_to_qlm import available_templates, template_to_qiskit
 from openvqa.mathematical_tools import ScipyMinimizePluginMethod
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 import pennylane as qml
@@ -35,8 +35,6 @@ class QAOA:
         p (int): QAOA depth (number of layers) (default: 1)
         ansatz (str): Optional circuit that replaces the standard QAOA circuit, from
             SUPPORTED_ANSATZ (myQLM path only)
-        embedding (str): Embedding type for encoding data (e.g., "AngleEmbedding") - for PennyLane backends
-        feature_map (str): Feature map for encoding data (e.g., "PauliFeatureMap") - for Qiskit backends
         optimizer_options (dict): Additional optimizer-specific options (e.g., learning_rate for adam).
             On the PennyLane path also initial_point (one angle per parameter) or
             init_scale (spread of the random starting angles, default 0.1)
@@ -47,8 +45,6 @@ class QAOA:
         ...     graph_size=4,
         ...     optimizer="cobyla",
         ...     p=2,
-        ...     ansatz="RealAmplitudes",
-        ...     feature_map="PauliFeatureMap"
         ... )
         >>> results = engine.run(algorithm)
         >>> print(f"Expected cut: {-results.energy:.4f}")
@@ -68,7 +64,6 @@ class QAOA:
 
     # Public, discoverable option lists (intended for notebooks / quick inspection)
     SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "adam")
-    SUPPORTED_FEATURE_MAPS = ("PauliFeatureMap", "ZZFeatureMap", "ZFeatureMap")
     SUPPORTED_PROBLEMS = ("maxcut",)
     # Circuits that can replace the standard QAOA circuit (myQLM path only)
     SUPPORTED_ANSATZ = ("RealAmplitudes", "EfficientSU2", "TwoLocal") + tuple(available_templates())
@@ -81,8 +76,6 @@ class QAOA:
         max_iterations: int = 50,
         p: int = 1,
         ansatz: str = None,
-        embedding: str = None,
-        feature_map: str = None,
         optimizer_options: dict = None,
     ):
         self.problem = problem
@@ -91,8 +84,6 @@ class QAOA:
         self.max_iterations = max_iterations
         self.p = p  # QAOA depth
         self.ansatz = ansatz
-        self.embedding = embedding
-        self.feature_map = feature_map
         self.optimizer_options = optimizer_options or {}
         
         # Validate optimizer choice
@@ -112,17 +103,10 @@ class QAOA:
             not isinstance(ansatz, str) or ansatz.lower() not in [a.lower() for a in self.SUPPORTED_ANSATZ]
         ):
             raise ValueError(f"Ansatz {ansatz!r} not supported. Choose from: {list(self.SUPPORTED_ANSATZ)}")
-        if feature_map is not None and (
-            not isinstance(feature_map, str)
-            or feature_map.lower() not in [f.lower() for f in self.SUPPORTED_FEATURE_MAPS]
-        ):
-            raise ValueError(
-                f"Feature map {feature_map!r} not supported. Choose from: {list(self.SUPPORTED_FEATURE_MAPS)}"
-            )
-        if self.optimizer_name == "adam" and (ansatz is not None or feature_map is not None):
+        if self.optimizer_name == "adam" and ansatz is not None:
             raise ValueError(
                 "optimizer='adam' currently runs on the PennyLane simulator, which runs the standard "
-                "QAOA circuit only; ansatz and feature_map are not supported there."
+                "QAOA circuit only; ansatz is not supported there."
             )
         
         self.graph = None
@@ -146,8 +130,7 @@ class QAOA:
         """Build QAOA circuit for MaxCut problem."""
         n_qubits = len(graph.nodes())
         
-        # If a custom ansatz is specified, use it instead of standard QAOA.
-        # build_ansatz already puts the feature map (if any) in front of it.
+        # If a custom ansatz is specified, use it instead of standard QAOA
         if self.ansatz:
             return self.build_ansatz(n_qubits)
         
@@ -161,17 +144,9 @@ class QAOA:
         
         qc = QuantumCircuit(n_qubits)
         
-        # Initialize in superposition (or use feature map)
-        if self.feature_map:
-            fm = self.build_feature_map(self.feature_map, n_qubits).decompose(reps=10)
-            # Inline FM instructions explicitly to avoid composite instructions
-            # (e.g., 'ZZFeatureMap') that some converters don't handle.
-            for inst in fm.data:
-                qargs = [qc.qubits[fm.find_bit(q).index] for q in inst.qubits]
-                qc.append(inst.operation, qargs)
-        else:
-            for q in range(n_qubits):
-                qc.h(q)
+        # Start in the uniform superposition
+        for q in range(n_qubits):
+            qc.h(q)
         
         # QAOA layers
         param_idx = 0
@@ -208,20 +183,6 @@ class QAOA:
         
         return Observable(len(graph.nodes()), pauli_terms=terms, constant_coeff=constant)
     
-    def build_feature_map(self, name: str, n_qubits: int):
-        """Build a Qiskit feature map."""
-        if name.lower() == "paulifeaturemap":
-            from qiskit.circuit.library import PauliFeatureMap
-            return PauliFeatureMap(n_qubits, reps=1)
-        elif name.lower() == "zzfeaturemap":
-            from qiskit.circuit.library import ZZFeatureMap
-            return ZZFeatureMap(n_qubits, reps=1)
-        elif name.lower() == "zfeaturemap":
-            from qiskit.circuit.library import ZFeatureMap
-            return ZFeatureMap(n_qubits, reps=1)
-        else:
-            raise ValueError(f"Unknown feature map: {name}")
-    
     def build_ansatz(self, n_qubits: int) -> tuple:
         """Build the ansatz circuit for QAOA."""
         if self.ansatz.lower() == "realamplitudes":
@@ -241,31 +202,8 @@ class QAOA:
             params = list(qc.parameters)
             self.n_params = len(params)
         else:
-            # Try treating it as a PennyLane template name
-            from openvqa.interop.pennylane_to_qlm import build_vqe_circuit_qiskit
-            try:
-                if self.embedding:
-                    qc, params = build_vqe_circuit_qiskit(self.embedding, self.ansatz, n_qubits, self.p)
-                else:
-                    from openvqa.interop.pennylane_to_qlm import template_to_qiskit
-                    qc, params = template_to_qiskit(self.ansatz, n_qubits, self.p)
-                # Count the parameters actually in the circuit (embeddings use fixed angles)
-                params = list(qc.parameters)
-                self.n_params = len(params)
-            except ValueError as exc:
-                raise ValueError(f"Unknown ansatz: {self.ansatz}") from exc
-        
-        # Compose with feature map if specified
-        if self.feature_map:
-            fm = self.build_feature_map(self.feature_map, n_qubits).decompose(reps=10)
-            combined = QuantumCircuit(n_qubits)
-            for inst in fm.data:
-                qargs = [combined.qubits[fm.find_bit(q).index] for q in inst.qubits]
-                combined.append(inst.operation, qargs)
-            for inst in qc.data:
-                qargs = [combined.qubits[qc.find_bit(q).index] for q in inst.qubits]
-                combined.append(inst.operation, qargs)
-            qc = combined
+            # PennyLane-style template name (validated in __init__), built as a Qiskit circuit
+            qc, _ = template_to_qiskit(self.ansatz, n_qubits, self.p)
             params = list(qc.parameters)
             self.n_params = len(params)
         
@@ -337,7 +275,7 @@ class QAOA:
         results.n_qubits = self.graph_size
         
         # Convert to QLM
-        # Some circuit-library constructs (e.g., feature maps) can appear as
+        # Some circuit-library constructs (e.g., ansatz blocks) can appear as
         # composite instructions that the Qiskit->QLM converter does not map.
         # Transpile + decompose expands them into basic gates.
         try:
@@ -388,38 +326,12 @@ class QAOA:
         # build graph and Hamiltonian (MaxCut)
         self._get_graph()
 
-        # If engine requests running PennyLane templates via QLM conversion,
-        # and an ansatz template name was provided, convert it to Qiskit and
-        # submit via the QLM job pipeline.
-        if engine.use_pennylane_via_qlm and self.ansatz is not None:
-            from openvqa.interop.pennylane_to_qlm import template_to_qiskit
-            qc, param_count = template_to_qiskit(self.ansatz, n_qubits, self.p)
-            qlm_circuit = qiskit_to_qlm(qc)
-            observable = self.build_observable()
-            nbshots = int(getattr(engine, "shots", 0) or 0)
-            job = qlm_circuit.to_job(job_type="OBS", observable=observable, nbshots=nbshots)
-            optimizer = engine.create_optimizer(self.optimizer_name, self.max_iterations)
-            qpu = engine.qpu
-            if qpu is None:
-                raise RuntimeError("QLM QPU not available in engine for execute_pennylane_via_qlm")
-            qpu_with_optimizer = optimizer | qpu
-            result = qpu_with_optimizer.submit(job)
-
-            results.energy = result.value
-            results.optimal_parameters = result.parameter_map
-            results.backend = engine.executor_name
-            results.shots = nbshots
-            record_optimizer_metadata(results, result)
-            results.n_qubits = n_qubits
-            results.circuit_depth = qc.depth()
-            return results
-
-        # Default: run local PennyLane QNode minimization as previous implementation.
-        # It builds the standard QAOA circuit only, so refuse settings it would ignore.
-        if self.ansatz is not None or self.feature_map is not None:
+        # The PennyLane path builds the standard QAOA circuit only, so refuse an
+        # ansatz it would ignore.
+        if self.ansatz is not None:
             raise ValueError(
                 "The PennyLane path (backend='pennylane' or optimizer='adam') runs the standard "
-                "QAOA circuit only; ansatz and feature_map are not supported there."
+                "QAOA circuit only; ansatz is not supported there."
             )
         
         # build pennylane Hamiltonian

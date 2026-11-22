@@ -16,7 +16,8 @@ from scipy.optimize import minimize
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import VQAResults, record_optimizer_metadata
-from openvqa.interop.pennylane_to_qlm import template_to_qiskit, build_vqe_circuit_qiskit, available_templates, available_embeddings
+from openvqa.interop.pennylane_to_qlm import template_to_qiskit, available_templates
+from openvqa.quantum_ml import QISKIT_FEATURE_MAPS, PENNYLANE_EMBEDDINGS
 from openvqa.mathematical_tools import ScipyMinimizePluginMethod
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 
@@ -31,8 +32,6 @@ class VQE:
         hamiltonian (str): Built-in illustrative model "H2" (2 qubits) or "LiH" (4 qubits);
             override build_hamiltonian() for other Hamiltonians
         ansatz (str): Ansatz circuit type (e.g., "uccsd", "ryrz", "linear", "RealAmplitudes")
-        embedding (str): Embedding type for encoding data (e.g., "angle", "amplitude") - for PennyLane backends
-        feature_map (str): Feature map for encoding data (e.g., "PauliFeatureMap", "ZZFeatureMap") - for Qiskit backends
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 100)
         n_layers (int): Number of ansatz layers (default: 2)
@@ -44,7 +43,6 @@ class VQE:
         >>> algorithm = VQE(
         ...     hamiltonian="H2",
         ...     ansatz="RealAmplitudes",
-        ...     feature_map="PauliFeatureMap",
         ...     optimizer="cobyla",
         ...     max_iterations=50
         ... )
@@ -61,7 +59,6 @@ class VQE:
 
     # Public, discoverable option lists (intended for notebooks / quick inspection)
     SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "adam")
-    SUPPORTED_FEATURE_MAPS = ("PauliFeatureMap", "ZZFeatureMap", "ZFeatureMap")
     SUPPORTED_ANSATZ_INTERNAL = ("ryrz", "linear", "uccsd")
     SUPPORTED_ANSATZ_QISKIT = ("RealAmplitudes", "EfficientSU2", "TwoLocal")
     # Ansatze the PennyLane path (backend="pennylane" or optimizer="adam") can build
@@ -71,8 +68,6 @@ class VQE:
         self,
         hamiltonian: str = "H2",
         ansatz: str = "ryrz",
-        embedding: str = None,
-        feature_map: str = None,
         optimizer: str = "cobyla",
         max_iterations: int = 100,
         n_layers: int = 2,
@@ -80,8 +75,6 @@ class VQE:
     ):
         self.hamiltonian_name = hamiltonian
         self.ansatz_name = ansatz
-        self.embedding_name = embedding
-        self.feature_map_name = feature_map
         self.optimizer_name = optimizer.lower()
         self.max_iterations = max_iterations
         self.n_layers = n_layers
@@ -98,8 +91,9 @@ class VQE:
         ansatz_key = ansatz.lower() if isinstance(ansatz, str) else None
         if ansatz_key not in [a.lower() for a in known_ansatz]:
             hint = ""
-            if ansatz_key in [e.lower() for e in available_embeddings()]:
-                hint = " It is an embedding; pass it as embedding=... instead."
+            if ansatz_key in [e.lower() for e in QISKIT_FEATURE_MAPS + PENNYLANE_EMBEDDINGS]:
+                hint = (" It is a data encoding for quantum machine learning (see openvqa.quantum_ml), "
+                        "not a VQE ansatz: VQE has no input data.")
             raise ValueError(f"Ansatz {ansatz!r} not supported.{hint} Choose from: {list(known_ansatz)}")
         if self.optimizer_name == "adam" and ansatz_key not in [a.lower() for a in self.SUPPORTED_ANSATZ_PENNYLANE]:
             raise ValueError(
@@ -233,20 +227,6 @@ class VQE:
         
         return qc, params
     
-    def build_feature_map(self, name: str, n_qubits: int):
-        """Build a Qiskit feature map."""
-        if name.lower() == "paulifeaturemap":
-            from qiskit.circuit.library import PauliFeatureMap
-            return PauliFeatureMap(n_qubits, reps=1)
-        elif name.lower() == "zzfeaturemap":
-            from qiskit.circuit.library import ZZFeatureMap
-            return ZZFeatureMap(n_qubits, reps=1)
-        elif name.lower() == "zfeaturemap":
-            from qiskit.circuit.library import ZFeatureMap
-            return ZFeatureMap(n_qubits, reps=1)
-        else:
-            raise ValueError(f"Unknown feature map: {name}")
-    
     def build_ansatz(self, n_qubits: int) -> tuple:
         """Build the ansatz circuit."""
         if self.ansatz_name.lower() == "ryrz":
@@ -273,18 +253,7 @@ class VQE:
             self.n_params = len(params)
         else:
             # PennyLane-style template name (validated in __init__), built as a Qiskit circuit
-            if self.embedding_name:
-                qc, _ = build_vqe_circuit_qiskit(self.embedding_name, self.ansatz_name, n_qubits, self.n_layers)
-            else:
-                qc, _ = template_to_qiskit(self.ansatz_name, n_qubits, self.n_layers)
-            # Count the parameters actually in the circuit (embeddings use fixed angles)
-            params = list(qc.parameters)
-            self.n_params = len(params)
-        
-        # Compose with feature map if specified
-        if self.feature_map_name:
-            fm = self.build_feature_map(self.feature_map_name, n_qubits)
-            qc = fm.compose(qc)
+            qc, _ = template_to_qiskit(self.ansatz_name, n_qubits, self.n_layers)
             params = list(qc.parameters)
             self.n_params = len(params)
         
@@ -413,8 +382,6 @@ class VQE:
                 f"Ansatz {self.ansatz_name!r} is not available on the PennyLane path "
                 f"(backend='pennylane' or optimizer='adam'). Choose from: {list(self.SUPPORTED_ANSATZ_PENNYLANE)}"
             )
-        if self.embedding_name and self.embedding_name.lower() not in [e.lower() for e in available_embeddings()]:
-            raise ValueError(f"Unknown embedding {self.embedding_name!r}. Choose from: {available_embeddings()}")
         weight_shape = weight_shapes[ansatz_key]
 
         def ansatz_fn(params):
@@ -438,69 +405,18 @@ class VQE:
                         qml.CNOT(wires=[q, q + 1])
                     qml.CNOT(wires=[n_qubits - 1, 0])
 
-        # Build embedding function
-        def embedding_fn():
-            if self.embedding_name:
-                if self.embedding_name.lower() == 'angleembedding':
-                    # For H2, use some fixed angles (could be molecular parameters)
-                    data = [0.5, 0.5]  # example data
-                    qml.AngleEmbedding(data, wires=list(range(min(len(data), n_qubits))))
-                elif self.embedding_name.lower() == 'amplitudeembedding':
-                    # Use fixed state vector
-                    data = [1.0, 0.0]  # |0> state
-                    qml.AmplitudeEmbedding(data, wires=list(range(min(len(data), n_qubits))))
-                elif self.embedding_name.lower() == 'basisembedding':
-                    # Encode binary string, e.g., |00>
-                    data = [0, 0]
-                    qml.BasisEmbedding(data, wires=list(range(min(len(data), n_qubits))))
-                elif self.embedding_name.lower() == 'displacementembedding':
-                    # For qubits, approximate with rotations
-                    data = [0.5, 0.5]
-                    qml.DisplacementEmbedding(data, wires=list(range(min(len(data), n_qubits))))
-            # No embedding: the ansatz starts from |0...0> (ryrz adds its own Hadamards),
-            # matching the circuits built on the QLM path
-
         n_params = int(np.prod(weight_shape))
 
         dev = qml.device('default.qubit', wires=n_qubits)
 
         @qml.qnode(dev)
         def circuit(params):
-            embedding_fn()
+            # The ansatz starts from |0...0> (ryrz adds its own Hadamards),
+            # matching the circuits built on the QLM path
             ansatz_fn(params)
             return qml.expval(hamiltonian_pl)
 
-        # If configured to run Pennylane templates via QLM, convert to Qiskit and
-        # submit through the QLM optimizer job pipeline. Otherwise, run the
-        # direct PennyLane QNode minimization above.
-        if engine.use_pennylane_via_qlm and isinstance(self.ansatz_name, str):
-            # Convert selected template to a Qiskit circuit
-            if self.embedding_name:
-                qc, param_count = build_vqe_circuit_qiskit(self.embedding_name, self.ansatz_name, n_qubits, self.n_layers)
-            else:
-                qc, param_count = template_to_qiskit(self.ansatz_name, n_qubits, self.n_layers)
-
-            # Convert to QLM and run using existing job/optimizer flow
-            qlm_circuit = qiskit_to_qlm(qc)
-            nbshots = int(getattr(engine, "shots", 0) or 0)
-            job = qlm_circuit.to_job(job_type="OBS", observable=self.hamiltonian, nbshots=nbshots)
-            optimizer = engine.create_optimizer(self.optimizer_name, self.max_iterations)
-            qpu = engine.qpu
-            if qpu is None:
-                raise RuntimeError("QLM QPU not available in engine for execute_pennylane_via_qlm")
-            qpu_with_optimizer = optimizer | qpu
-            result = qpu_with_optimizer.submit(job)
-
-            results.energy = result.value
-            results.optimal_parameters = result.parameter_map
-            results.backend = engine.executor_name
-            results.shots = nbshots
-            record_optimizer_metadata(results, result)
-            results.circuit_depth = qc.depth()
-            results.n_qubits = n_qubits
-            return results
-
-        # Otherwise fallback to direct PennyLane SciPy minimize path
+        # Minimise the energy of the PennyLane QNode
         def cost(p):
             return float(circuit(p))
 
