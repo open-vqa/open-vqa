@@ -13,6 +13,7 @@ import networkx as nx
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import VQAResults, record_optimizer_metadata
+from openvqa.interop.pennylane_to_qlm import available_templates
 from openvqa.mathematical_tools import ScipyMinimizePluginMethod
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 import pennylane as qml
@@ -26,12 +27,14 @@ class QAOA:
     Approximately solves MaxCut and similar combinatorial optimization problems.
     
     Parameters:
-        problem (str): Problem type ("maxcut", "maxsat", "traveling_salesman")
-        graph_size (int): Size of problem (nodes for MaxCut, etc.)
+        problem (str): Problem type; "maxcut" is currently the only one
+        graph_size (int): Number of graph nodes, which is the number of qubits;
+            the engine needs the same n_qubits
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 50)
         p (int): QAOA depth (number of layers) (default: 1)
-        ansatz (str): Ansatz circuit type (e.g., "StronglyEntanglingLayers", "RealAmplitudes")
+        ansatz (str): Optional circuit that replaces the standard QAOA circuit, from
+            SUPPORTED_ANSATZ (myQLM path only)
         embedding (str): Embedding type for encoding data (e.g., "AngleEmbedding") - for PennyLane backends
         feature_map (str): Feature map for encoding data (e.g., "PauliFeatureMap") - for Qiskit backends
         optimizer_options (dict): Additional optimizer-specific options (e.g., learning_rate for adam).
@@ -66,6 +69,9 @@ class QAOA:
     # Public, discoverable option lists (intended for notebooks / quick inspection)
     SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "adam")
     SUPPORTED_FEATURE_MAPS = ("PauliFeatureMap", "ZZFeatureMap", "ZFeatureMap")
+    SUPPORTED_PROBLEMS = ("maxcut",)
+    # Circuits that can replace the standard QAOA circuit (myQLM path only)
+    SUPPORTED_ANSATZ = ("RealAmplitudes", "EfficientSU2", "TwoLocal") + tuple(available_templates())
     
     def __init__(
         self,
@@ -95,6 +101,30 @@ class QAOA:
                 f"Optimizer '{optimizer}' not supported. Choose from: {list(self.SUPPORTED_OPTIMIZERS)}"
             )
         
+        # Check the other settings here too, so a typo fails now and not at run()
+        if not isinstance(problem, str) or problem.lower() not in self.SUPPORTED_PROBLEMS:
+            raise ValueError(f"Problem {problem!r} not supported. Choose from: {list(self.SUPPORTED_PROBLEMS)}")
+        if isinstance(graph_size, bool) or not isinstance(graph_size, int) or graph_size < 2:
+            raise ValueError(f"graph_size must be an integer of at least 2, got {graph_size!r}.")
+        if isinstance(p, bool) or not isinstance(p, int) or p < 1:
+            raise ValueError(f"p (the number of QAOA layers) must be a positive integer, got {p!r}.")
+        if ansatz is not None and (
+            not isinstance(ansatz, str) or ansatz.lower() not in [a.lower() for a in self.SUPPORTED_ANSATZ]
+        ):
+            raise ValueError(f"Ansatz {ansatz!r} not supported. Choose from: {list(self.SUPPORTED_ANSATZ)}")
+        if feature_map is not None and (
+            not isinstance(feature_map, str)
+            or feature_map.lower() not in [f.lower() for f in self.SUPPORTED_FEATURE_MAPS]
+        ):
+            raise ValueError(
+                f"Feature map {feature_map!r} not supported. Choose from: {list(self.SUPPORTED_FEATURE_MAPS)}"
+            )
+        if self.optimizer_name == "adam" and (ansatz is not None or feature_map is not None):
+            raise ValueError(
+                "optimizer='adam' currently runs on the PennyLane simulator, which runs the standard "
+                "QAOA circuit only; ansatz and feature_map are not supported there."
+            )
+        
         self.graph = None
         self.n_params = None  # Will be set when building circuit
     
@@ -116,15 +146,10 @@ class QAOA:
         """Build QAOA circuit for MaxCut problem."""
         n_qubits = len(graph.nodes())
         
-        # If custom ansatz is specified, use it instead of standard QAOA
+        # If a custom ansatz is specified, use it instead of standard QAOA.
+        # build_ansatz already puts the feature map (if any) in front of it.
         if self.ansatz:
-            qc, params = self.build_ansatz(n_qubits)
-            # Add feature map if specified (for initialization)
-            if self.feature_map:
-                fm = self.build_feature_map(self.feature_map, n_qubits)
-                qc = fm.compose(qc)
-                params = list(qc.parameters)
-            return qc, params
+            return self.build_ansatz(n_qubits)
         
         # Standard QAOA circuit
         params = []
@@ -249,6 +274,14 @@ class QAOA:
         
         return qc, params
     
+    def _check_engine_qubits(self, engine) -> None:
+        """Each graph node is one qubit, so the engine must have graph_size qubits."""
+        if engine.n_qubits != self.graph_size:
+            raise ValueError(
+                f"QAOA with graph_size={self.graph_size} uses {self.graph_size} qubits; got "
+                f"n_qubits={engine.n_qubits}. Use VQA_myQLM(n_qubits={self.graph_size})."
+            )
+    
     def _get_graph(self) -> nx.Graph:
         """Return the problem graph, generating a random one only if none was assigned."""
         if self.graph is None:
@@ -284,6 +317,7 @@ class QAOA:
     
     def execute(self, engine, qpu) -> VQAResults:
         """Execute QAOA algorithm."""
+        self._check_engine_qubits(engine)
         # The QLM optimizer pipeline uses ScipyMinimizePlugin methods.
         # For Adam, use a direct PennyLane evaluation loop with the local AdamOptimizer.
         if self.optimizer_name == "adam":
@@ -340,6 +374,7 @@ class QAOA:
 
     def execute_pennylane(self, engine) -> VQAResults:
         """Execute QAOA using PennyLane when engine backend is PennyLane."""
+        self._check_engine_qubits(engine)
         results = VQAResults()
         results.optimizer_name = self.optimizer_name
         # default.qubit is created without shots, so expectations are exact here

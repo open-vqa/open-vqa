@@ -174,10 +174,12 @@ Quantum Approximate Optimization Algorithm for combinatorial problems.
 
 **Parameters:**
 - `problem` (str): "maxcut" (currently the only problem)
-- `graph_size` (int): Number of nodes (= qubits)
+- `graph_size` (int): Number of nodes (= qubits); the engine must use the same `n_qubits`
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
 - `p` (int): QAOA depth (layers)
+- `ansatz`, `feature_map` (str): Optional; replace the standard QAOA circuit or its
+  initial Hadamards (myQLM path only). Names are checked when `QAOA(...)` is created
 
 Assign `algorithm.graph` (a networkx graph with nodes `0..graph_size-1`) before
 running to use a fixed graph; otherwise a random weighted complete graph is

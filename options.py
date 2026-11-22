@@ -26,7 +26,9 @@ AVAILABLE_OPTIONS: Dict[str, Any] = {
         "embeddings": list(available_embeddings()),
     },
     "qaoa": {
+        "problems": list(QAOA.SUPPORTED_PROBLEMS),
         "optimizers": list(QAOA.SUPPORTED_OPTIMIZERS),
+        "ansatz": list(QAOA.SUPPORTED_ANSATZ),
         "feature_maps": list(QAOA.SUPPORTED_FEATURE_MAPS),
     },
 }
