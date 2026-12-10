@@ -6,7 +6,8 @@ they can run on myQLM through ``qat.interop.qiskit.qiskit_to_qlm``. They are
 not the exact PennyLane circuits; with backend="pennylane" the real PennyLane
 templates run.
 
-Data encodings (feature maps and embeddings) are in ``openvqa.quantum_ml``.
+To run real PennyLane circuits on myQLM, use
+``openvqa.interop.pennylane.pennylane_to_qlm``.
 """
 from typing import Tuple, List
 from qiskit import QuantumCircuit

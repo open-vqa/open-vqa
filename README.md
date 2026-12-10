@@ -129,8 +129,8 @@ openvqa/
 │   ├── vqe.py            # VQE algorithm
 │   └── qaoa.py           # QAOA algorithm
 ├── interop/
-│   └── pennylane_to_qlm.py  # Qiskit versions of PennyLane templates
-├── quantum_ml/           # Data encodings for quantum machine learning
+│   ├── pennylane.py         # pennylane_to_qlm: PennyLane circuits -> myQLM
+│   └── pennylane_to_qlm.py  # Qiskit versions of PennyLane templates (used by VQE/QAOA)
 ├── mathematical_tools/   # Adam optimizer, optimizer names
 ├── examples/             # Demo notebooks (one settings cell)
 └── tutorial/             # Tutorial notebooks
@@ -245,28 +245,42 @@ only `ryrz` and the PennyLane templates are available.
 | **BFGS** | SciPy, via myQLM | Quasi-Newton with numerical gradients; fast with `shots=0`, stalls on sampling noise |
 | **Adam** | OpenVQA `AdamOptimizer` on PennyLane `default.qubit` | Finite-difference gradients, fixed number of steps; `ryrz` and PennyLane templates only |
 
-## Data Encodings for Quantum Machine Learning
+## Running PennyLane and Qiskit Circuits on myQLM
 
-Feature maps and embeddings turn an input vector x into a quantum state. They
-belong to quantum machine learning (kernels, QNNs, classifiers), not to VQE or
-QAOA, which have no input data. They are in `openvqa.quantum_ml`, always take x
-explicitly, and never treat it as a trainable parameter.
+Write a circuit with the library's own templates, with any layers, repetitions
+or options, and convert it to a myQLM circuit.
 
-| Function | Returns | Names |
-|----------|---------|-------|
-| `feature_map(name, n_features, reps=2)` | Qiskit circuit with unbound data parameters (`circuit.ordered_parameters`) | `PauliFeatureMap`, `ZZFeatureMap`, `ZFeatureMap` |
-| `encode(name, x, reps=2)` | The same circuit with x bound, decomposed and ready for `qiskit_to_qlm` | same |
-| `embed(name, x, wires, **kwargs)` | Applies a PennyLane embedding inside a QNode | `AngleEmbedding`, `AmplitudeEmbedding`, `BasisEmbedding`, `IQPEmbedding` |
+**PennyLane** (embeddings, layers, any template), with `pennylane_to_qlm`:
 
 ```python
 import numpy as np
-from qiskit.quantum_info import Statevector
-from openvqa.quantum_ml import encode
+import pennylane as qml
+from openvqa.interop.pennylane import pennylane_to_qlm
 
-# Fidelity kernel between two inputs: K(x, y) = |<phi(x)|phi(y)>|^2
-x, y = np.array([0.1, 0.7]), np.array([0.4, 0.2])
-k = abs(Statevector(encode("ZZFeatureMap", x)).inner(Statevector(encode("ZZFeatureMap", y)))) ** 2
+def circuit(x, weights):
+    qml.AngleEmbedding(x, wires=[0, 1])
+    qml.StronglyEntanglingLayers(weights, wires=[0, 1])
+
+x = np.array([0.4, 0.9])
+weights = np.random.uniform(0, 2 * np.pi, size=(2, 2, 3))
+qlm_circuit = pennylane_to_qlm(circuit, x, weights, wires=[0, 1])
 ```
+
+**Qiskit** (feature maps, circuit library), with myQLM's own converter. Decompose
+the circuit fully first: a partial decomposition leaves gates that
+`qiskit_to_qlm` converts incorrectly.
+
+```python
+from qiskit.circuit.library import ZZFeatureMap
+from qat.interop.qiskit import qiskit_to_qlm
+
+feature_map = ZZFeatureMap(2, reps=2).assign_parameters([0.4, 0.9])
+qlm_circuit = qiskit_to_qlm(feature_map.decompose(reps=10))
+```
+
+Both give a myQLM circuit that runs on any myQLM QPU, for example
+`get_default_qpu().submit(qlm_circuit.to_job())`. The angles are fixed numbers
+(the data and weights you pass in).
 
 ## Advanced Usage
 

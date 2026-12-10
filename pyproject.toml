@@ -39,7 +39,6 @@ packages = [
     "openvqa.algorithms",
     "openvqa.interop",
     "openvqa.mathematical_tools",
-    "openvqa.quantum_ml",
 ]
 
 [tool.setuptools.dynamic]

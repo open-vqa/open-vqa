@@ -17,7 +17,6 @@ from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import VQAResults, record_optimizer_metadata
 from openvqa.interop.pennylane_to_qlm import template_to_qiskit, available_templates
-from openvqa.quantum_ml import QISKIT_FEATURE_MAPS, PENNYLANE_EMBEDDINGS
 from openvqa.mathematical_tools import ScipyMinimizePluginMethod
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 
@@ -90,11 +89,7 @@ class VQE:
         known_ansatz = self.SUPPORTED_ANSATZ_INTERNAL + self.SUPPORTED_ANSATZ_QISKIT + tuple(available_templates())
         ansatz_key = ansatz.lower() if isinstance(ansatz, str) else None
         if ansatz_key not in [a.lower() for a in known_ansatz]:
-            hint = ""
-            if ansatz_key in [e.lower() for e in QISKIT_FEATURE_MAPS + PENNYLANE_EMBEDDINGS]:
-                hint = (" It is a data encoding for quantum machine learning (see openvqa.quantum_ml), "
-                        "not a VQE ansatz: VQE has no input data.")
-            raise ValueError(f"Ansatz {ansatz!r} not supported.{hint} Choose from: {list(known_ansatz)}")
+            raise ValueError(f"Ansatz {ansatz!r} not supported. Choose from: {list(known_ansatz)}")
         if self.optimizer_name == "adam" and ansatz_key not in [a.lower() for a in self.SUPPORTED_ANSATZ_PENNYLANE]:
             raise ValueError(
                 f"optimizer='adam' currently runs on the PennyLane simulator, which supports "
