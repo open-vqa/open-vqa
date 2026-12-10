@@ -26,6 +26,5 @@ AVAILABLE_OPTIONS: Dict[str, Any] = {
     "qaoa": {
         "problems": list(QAOA.SUPPORTED_PROBLEMS),
         "optimizers": list(QAOA.SUPPORTED_OPTIMIZERS),
-        "ansatz": list(QAOA.SUPPORTED_ANSATZ),
     },
 }

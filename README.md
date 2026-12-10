@@ -133,7 +133,7 @@ openvqa/
 │   └── qaoa.py           # QAOA algorithm
 ├── interop/
 │   ├── pennylane.py         # pennylane_to_qlm: PennyLane circuits -> myQLM
-│   └── pennylane_to_qlm.py  # Qiskit versions of PennyLane templates (used by VQE/QAOA)
+│   └── pennylane_to_qlm.py  # Qiskit versions of PennyLane templates (used by VQE)
 ├── mathematical_tools/   # Adam optimizer
 ├── examples/             # Demo notebooks (one settings cell)
 └── tutorial/             # Tutorial notebooks
@@ -182,13 +182,16 @@ Quantum Approximate Optimization Algorithm for combinatorial problems.
 - `graph_size` (int): Number of nodes (= qubits); the engine must use the same `n_qubits`
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
-- `p` (int): QAOA depth (layers)
-- `ansatz` (str): Optional; replaces the standard QAOA circuit with a general-purpose
-  one (myQLM path only). Names are checked when `QAOA(...)` is created
+- `p` (int): QAOA depth: the number of layers, each a problem layer built from the graph
+  and a mixer layer
 
 Assign `algorithm.graph` (a networkx graph with nodes `0..graph_size-1`) before
 running to use a fixed graph; otherwise a random weighted complete graph is
 generated. `results.energy` is minus the expected cut value.
+
+QAOA always runs its own circuit, built from the graph. To try a general-purpose circuit
+such as `RealAmplitudes` on a MaxCut problem, use VQE with `algorithm.build_observable()`
+as a [custom Hamiltonian](#custom-hamiltonian).
 
 **Methods:**
 - `build_circuit()` → (QuantumCircuit, params)

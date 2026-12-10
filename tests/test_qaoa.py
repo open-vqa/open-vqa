@@ -9,7 +9,7 @@ from qat.lang.AQASM import Program, X
 from qat.qpus import get_default_qpu
 from qiskit.quantum_info import SparsePauliOp, Statevector
 
-from openvqa import VQA_myQLM, QAOA
+from openvqa import VQA_myQLM, QAOA, VQE
 
 TRIANGLE = [(0, 1), (1, 2), (0, 2)]
 SQUARE = [(0, 1), (1, 2), (2, 3), (3, 0)]
@@ -75,12 +75,6 @@ def test_random_graph_when_none_is_assigned():
     assert result.success and result.energy < 0
 
 
-@pytest.mark.parametrize("ansatz", QAOA.SUPPORTED_ANSATZ)
-def test_each_ansatz_runs(ansatz):
-    result, _ = run(graph(TRIANGLE), ansatz=ansatz, max_iterations=60)
-    assert 0 < -result.energy <= 2 + 1e-9
-
-
 @pytest.mark.parametrize("engine, optimizer", [({"backend": "pennylane"}, "cobyla"), ({}, "adam")],
                          ids=["PennyLane", "Adam"])
 def test_pennylane_path_finds_the_triangle_cut(engine, optimizer):
@@ -112,8 +106,6 @@ def test_optimal_parameters_are_named_angles_on_every_path(engine, optimizer):
     (dict(graph_size=1), "graph_size"),
     (dict(graph_size=3.0), "graph_size"),
     (dict(p=0), "number of QAOA layers"),
-    (dict(ansatz="nope"), "not supported"),
-    (dict(optimizer="adam", ansatz="RealAmplitudes"), "optimizer='adam'"),
 ])
 def test_invalid_settings_are_refused_when_created(settings, message):
     with pytest.raises(ValueError, match=message):
@@ -140,12 +132,20 @@ def test_graph_must_have_graph_size_nodes():
         VQA_myQLM(n_qubits=4).run(algorithm)
 
 
-def test_pennylane_backend_refuses_an_ansatz():
-    with pytest.raises(ValueError, match="PennyLane path"):
-        VQA_myQLM(n_qubits=3, backend="pennylane").run(QAOA(graph_size=3, ansatz="RealAmplitudes"))
-
-
-@pytest.mark.parametrize("removed", ["feature_map", "embedding"])
-def test_data_encodings_are_not_qaoa_options(removed):
+@pytest.mark.parametrize("removed", ["ansatz", "feature_map", "embedding"])
+def test_removed_options_are_refused(removed):
     with pytest.raises(TypeError, match=removed):
-        QAOA(**{removed: "ZZFeatureMap"})
+        QAOA(**{removed: "RealAmplitudes"})
+
+
+def test_maxcut_with_a_general_circuit_via_vqe():
+    """The README's route for a general-purpose circuit on MaxCut: VQE with QAOA's observable."""
+    algorithm = QAOA(graph_size=3)
+    algorithm.graph = graph(TRIANGLE)
+
+    class MaxCutVQE(VQE):
+        def build_hamiltonian(self, n_qubits):
+            return algorithm.build_observable()
+
+    result = VQA_myQLM(n_qubits=3, seed=0).run(MaxCutVQE(ansatz="RealAmplitudes", max_iterations=200))
+    assert -result.energy == pytest.approx(2.0, abs=1e-2)

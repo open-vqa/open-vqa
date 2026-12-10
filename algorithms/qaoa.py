@@ -12,7 +12,6 @@ import networkx as nx
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import VQAResults, record_optimizer_metadata, warn_pennylane_path
-from openvqa.interop.pennylane_to_qlm import available_templates, template_to_qiskit
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 import pennylane as qml
 from scipy.optimize import minimize
@@ -29,9 +28,8 @@ class QAOA:
             the engine needs the same n_qubits
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 50)
-        p (int): QAOA depth (number of layers) (default: 1)
-        ansatz (str): Optional circuit that replaces the standard QAOA circuit, from
-            SUPPORTED_ANSATZ (myQLM path only)
+        p (int): QAOA depth: the number of layers, each a problem layer built from the
+            graph and a mixer layer (default: 1)
         optimizer_options (dict): Additional optimizer-specific options (e.g., learning_rate for adam).
             On the PennyLane path also initial_point (one angle per parameter) or
             init_scale (spread of the random starting angles, default 0.1)
@@ -62,8 +60,6 @@ class QAOA:
     # Public, discoverable option lists (intended for notebooks / quick inspection)
     SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "adam")
     SUPPORTED_PROBLEMS = ("maxcut",)
-    # Circuits that can replace the standard QAOA circuit (myQLM path only)
-    SUPPORTED_ANSATZ = ("RealAmplitudes", "EfficientSU2", "TwoLocal") + tuple(available_templates())
     
     def __init__(
         self,
@@ -72,7 +68,6 @@ class QAOA:
         optimizer: str = "cobyla",
         max_iterations: int = 50,
         p: int = 1,
-        ansatz: str = None,
         optimizer_options: dict = None,
     ):
         self.problem = problem
@@ -80,7 +75,6 @@ class QAOA:
         self.optimizer_name = optimizer.lower()
         self.max_iterations = max_iterations
         self.p = p  # QAOA depth
-        self.ansatz = ansatz
         self.optimizer_options = optimizer_options or {}
         
         # Validate optimizer choice
@@ -96,15 +90,6 @@ class QAOA:
             raise ValueError(f"graph_size must be an integer of at least 2, got {graph_size!r}.")
         if isinstance(p, bool) or not isinstance(p, int) or p < 1:
             raise ValueError(f"p (the number of QAOA layers) must be a positive integer, got {p!r}.")
-        if ansatz is not None and (
-            not isinstance(ansatz, str) or ansatz.lower() not in [a.lower() for a in self.SUPPORTED_ANSATZ]
-        ):
-            raise ValueError(f"Ansatz {ansatz!r} not supported. Choose from: {list(self.SUPPORTED_ANSATZ)}")
-        if self.optimizer_name == "adam" and ansatz is not None:
-            raise ValueError(
-                "optimizer='adam' currently runs on the PennyLane simulator, which runs the standard "
-                "QAOA circuit only; ansatz is not supported there."
-            )
         
         self.graph = None
         self.n_params = None  # Will be set when building circuit
@@ -121,11 +106,7 @@ class QAOA:
         """Build QAOA circuit for MaxCut problem."""
         n_qubits = len(graph.nodes())
         
-        # If a custom ansatz is specified, use it instead of standard QAOA
-        if self.ansatz:
-            return self.build_ansatz(n_qubits)
-        
-        # Standard QAOA circuit
+        # The QAOA circuit, built from the graph
         params = []
         
         # Create parameters: gamma (problem) and beta (mixer) for each layer
@@ -173,35 +154,6 @@ class QAOA:
             constant -= weight / 2
         
         return Observable(len(graph.nodes()), pauli_terms=terms, constant_coeff=constant)
-    
-    def build_ansatz(self, n_qubits: int) -> tuple:
-        """Build the ansatz circuit for QAOA."""
-        if self.ansatz.lower() == "realamplitudes":
-            from qiskit.circuit.library import RealAmplitudes
-            qc = RealAmplitudes(n_qubits, reps=self.p)
-            params = list(qc.parameters)
-            self.n_params = len(params)
-        elif self.ansatz.lower() == "efficientsu2":
-            from qiskit.circuit.library import EfficientSU2
-            qc = EfficientSU2(n_qubits, reps=self.p)
-            params = list(qc.parameters)
-            self.n_params = len(params)
-        elif self.ansatz.lower() == "twolocal":
-            from qiskit.circuit.library import TwoLocal
-            # Without explicit blocks TwoLocal is an empty circuit with no parameters
-            qc = TwoLocal(n_qubits, "ry", "cx", reps=self.p)
-            params = list(qc.parameters)
-            self.n_params = len(params)
-        else:
-            # PennyLane-style template name (validated in __init__), built as a Qiskit circuit
-            qc, _ = template_to_qiskit(self.ansatz, n_qubits, self.p)
-            params = list(qc.parameters)
-            self.n_params = len(params)
-        
-        if self.n_params == 0:
-            raise ValueError(f"Ansatz {self.ansatz!r} produced a circuit with no trainable parameters.")
-        
-        return qc, params
     
     def _check_engine_qubits(self, engine) -> None:
         """Each graph node is one qubit, so the engine must have graph_size qubits."""
@@ -263,16 +215,8 @@ class QAOA:
         qaoa_circuit, qaoa_params = self.build_circuit()
         observable = self.build_observable()
         
-        # Convert to QLM
-        # Some circuit-library constructs (e.g., ansatz blocks) can appear as
-        # composite instructions that the Qiskit->QLM converter does not map.
-        # Transpile + decompose expands them into basic gates.
-        try:
-            from qiskit import transpile
-            qaoa_circuit = transpile(qaoa_circuit, optimization_level=0)
-        except Exception:
-            pass
-
+        # Convert to QLM. Decompose fully: a partial decomposition leaves gates
+        # that qiskit_to_qlm converts incorrectly.
         qaoa_circuit = qaoa_circuit.decompose(reps=10)
         results.circuit_depth = qaoa_circuit.depth()  # depth of the circuit actually executed
         qlm_circuit = qiskit_to_qlm(qaoa_circuit)
@@ -316,14 +260,6 @@ class QAOA:
         # build graph and Hamiltonian (MaxCut)
         self._get_graph()
 
-        # The PennyLane path builds the standard QAOA circuit only, so refuse an
-        # ansatz it would ignore.
-        if self.ansatz is not None:
-            raise ValueError(
-                "The PennyLane path (backend='pennylane' or optimizer='adam') runs the standard "
-                "QAOA circuit only; ansatz is not supported there."
-            )
-        
         # build pennylane Hamiltonian
         # Same convention as _build_maxcut_observable: H = -C
         coeffs = []
