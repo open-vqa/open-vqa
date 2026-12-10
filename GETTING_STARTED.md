@@ -251,12 +251,8 @@ template names (`"StronglyEntanglingLayers"`, `"BasicEntanglerLayers"`,
 
 ### Optimizer Selection
 
-| Optimizer | Pros | Cons | Best for |
-|-----------|------|------|----------|
-| COBYLA | Robust, gradient-free, copes with `shots > 0` | Slower | General, first try |
-| Nelder-Mead | Simplex-based | Needs many iterations | Small problems |
-| BFGS | Fast convergence with `shots=0` | Numerical gradients stall on sampling noise | Exact simulations |
-| Adam | Adaptive steps | Runs on PennyLane only, with `ryrz` or a PennyLane template; fixed number of steps | Gradient-based training experiments |
+Start with COBYLA (the default). When to use the others, and the options each
+one takes, are in [Supported Optimizers](README.md#supported-optimizers).
 
 ## QAOA Deep Dive
 

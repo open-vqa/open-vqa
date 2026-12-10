@@ -7,7 +7,6 @@ and classical optimization.
 """
 
 import numpy as np
-from typing import Optional, List, Dict, Any
 from qiskit import QuantumCircuit
 from qiskit.circuit import Parameter
 import pennylane as qml
@@ -17,7 +16,6 @@ from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import VQAResults, record_optimizer_metadata, warn_pennylane_path
 from openvqa.interop.pennylane_to_qlm import template_to_qiskit, available_templates
-from openvqa.mathematical_tools import ScipyMinimizePluginMethod
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 
 
@@ -102,7 +100,6 @@ class VQE:
             )
         
         self.hamiltonian = None
-        self.ansatz_circuit = None
         self.n_params = None
     
     def _build_h2_hamiltonian(self) -> Observable:
@@ -301,8 +298,6 @@ class VQE:
         if engine.verbose:
             print(f"Building {self.ansatz_name} ansatz ({self.n_layers} layers)...")
         ansatz_circ, ansatz_params = self.build_ansatz(engine.n_qubits)
-        
-        results.n_qubits = engine.n_qubits
         
         # Convert to QLM. Decompose fully: a single decompose() turns RY into
         # Qiskit's R gate, which qiskit_to_qlm converts incorrectly.

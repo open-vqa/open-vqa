@@ -11,7 +11,7 @@ import re
 import time
 import warnings
 import numpy as np
-from typing import Dict, Any, Optional, Tuple
+from typing import Optional
 from qat.qpus import get_default_qpu
 from qat.plugins import ScipyMinimizePlugin
 
@@ -240,7 +240,7 @@ class VQA_myQLM:
         Create an optimizer plugin for QLM.
         
         Parameters:
-            optimizer_name (str): Name of optimizer (cobyla, nelder-mead, bfgs, slsqp)
+            optimizer_name (str): Name of optimizer (cobyla, nelder-mead, bfgs)
             max_iterations (int): Maximum number of iterations
         
         Returns:
@@ -251,12 +251,6 @@ class VQA_myQLM:
         if optimizer_name_lower in ["cobyla", "nelder-mead", "bfgs"]:
             return ScipyMinimizePlugin(
                 method=optimizer_name_lower,
-                tol=1e-6,
-                options={"maxiter": max_iterations}
-            )
-        elif optimizer_name_lower == "slsqp":
-            return ScipyMinimizePlugin(
-                method="SLSQP",
                 tol=1e-6,
                 options={"maxiter": max_iterations}
             )

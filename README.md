@@ -130,7 +130,7 @@ openvqa/
 ├── interop/
 │   ├── pennylane.py         # pennylane_to_qlm: PennyLane circuits -> myQLM
 │   └── pennylane_to_qlm.py  # Qiskit versions of PennyLane templates (used by VQE/QAOA)
-├── mathematical_tools/   # Adam optimizer, optimizer names
+├── mathematical_tools/   # Adam optimizer
 ├── examples/             # Demo notebooks (one settings cell)
 └── tutorial/             # Tutorial notebooks
 ```
@@ -243,9 +243,23 @@ only `ryrz` and the PennyLane templates are available.
 | Optimizer | Runs on | Features |
 |-----------|---------|----------|
 | **COBYLA** | SciPy, via myQLM's `ScipyMinimizePlugin` | Gradient-free and robust; copes with `shots > 0` |
-| **Nelder-Mead** | SciPy, via myQLM | Simplex-based; needs many iterations |
+| **Nelder-Mead** | SciPy, via myQLM | Simplex-based; needs many iterations and struggles with `shots > 0` |
 | **BFGS** | SciPy, via myQLM | Quasi-Newton with numerical gradients; fast with `shots=0`, stalls on sampling noise |
 | **Adam** | OpenVQA `AdamOptimizer` on PennyLane `default.qubit` | Finite-difference gradients, fixed number of steps; `ryrz` and PennyLane templates only. With the myQLM backend it still runs on PennyLane, and prints a warning |
+
+**Which one to use:** start with COBYLA. With `shots=0`, BFGS is often faster. With
+`shots > 0`, use COBYLA: BFGS and Nelder-Mead get lost in the sampling noise.
+
+**`optimizer_options`** (a dict) is used on the PennyLane path only (`backend="pennylane"`
+or `optimizer="adam"`); the myQLM path does not use it.
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `learning_rate` | 0.01 | Adam's step size: lower it if the energy jumps around, raise it if the energy moves too slowly |
+| `beta1`, `beta2`, `epsilon` | 0.9, 0.999, 1e-8 | Adam's averaging and stability constants |
+| `finite_diff_eps` | 1e-6 | Step of Adam's finite-difference gradients |
+| `initial_point` | random | Starting angles, one per parameter |
+| `init_scale` | 0.1 | Spread of the random starting angles |
 
 ## Running PennyLane and Qiskit Circuits on myQLM
 
@@ -373,6 +387,7 @@ python -c "from qat.qpus import get_default_qpu; print(get_default_qpu())"
 4. Change `optimizer` (try COBYLA first)
 5. Reduce `n_layers`
 6. Try different `seed` values
+7. For Adam, change `learning_rate` (see [Supported Optimizers](#supported-optimizers))
 
 ## API Reference
 
@@ -417,6 +432,8 @@ To extend OpenVQA:
 - [Quantum Approximate Optimization (QAOA)](https://arxiv.org/abs/1411.4028)
 - [QLM Documentation](https://myqlm.github.io/)
 - [Qiskit Documentation](https://qiskit.org/)
+- Optimizers: COBYLA (Powell, 1994), Nelder-Mead (Nelder & Mead, 1965), BFGS (Broyden,
+  Fletcher, Goldfarb and Shanno, 1970), [Adam (Kingma & Ba, 2014)](https://arxiv.org/abs/1412.6980)
 
 ## License
 
@@ -424,6 +441,4 @@ MIT License - See LICENSE.md
 
 ---
 
-**Version:** 0.1.0  
-**Last Updated:** October 2026  
 **Status:** Alpha: APIs and results may still change

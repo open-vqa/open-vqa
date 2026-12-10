@@ -54,4 +54,4 @@ Recommended order: VQE first, then QAOA.
 
 - [Main README](../README.md): installation, API, supported Hamiltonians and ansätze
 - [Getting Started Guide](../GETTING_STARTED.md)
-- [Optimizer Quick Reference](../OPTIMIZER_QUICKREF.md)
+- [Supported optimizers and their options](../README.md#supported-optimizers)

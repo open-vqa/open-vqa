@@ -6,7 +6,6 @@ Solves combinatorial optimization problems using parameterized quantum circuits.
 """
 
 import numpy as np
-from typing import Optional, Callable, List
 from qiskit import QuantumCircuit
 from qiskit.circuit import Parameter
 import networkx as nx
@@ -14,10 +13,8 @@ from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import VQAResults, record_optimizer_metadata, warn_pennylane_path
 from openvqa.interop.pennylane_to_qlm import available_templates, template_to_qiskit
-from openvqa.mathematical_tools import ScipyMinimizePluginMethod
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 import pennylane as qml
-import numpy as np
 from scipy.optimize import minimize
 
 
@@ -119,12 +116,6 @@ class QAOA:
         for u, v in G.edges():
             G[u][v]['weight'] = np.random.uniform(0.5, 2.0)
         return G
-    
-    def _create_regular_graph(self, n_nodes: int, k: int = 3) -> nx.Graph:
-        """Create a k-regular graph."""
-        if n_nodes * k % 2 != 0:
-            k = k - 1
-        return nx.random_regular_graph(k, n_nodes)
     
     def _build_maxcut_circuit(self, graph: nx.Graph, p: int) -> tuple:
         """Build QAOA circuit for MaxCut problem."""
@@ -272,8 +263,6 @@ class QAOA:
         qaoa_circuit, qaoa_params = self.build_circuit()
         observable = self.build_observable()
         
-        results.n_qubits = self.graph_size
-        
         # Convert to QLM
         # Some circuit-library constructs (e.g., ansatz blocks) can appear as
         # composite instructions that the Qiskit->QLM converter does not map.
@@ -340,7 +329,6 @@ class QAOA:
         coeffs = []
         ops = []
         constant = 0.0
-        import pennylane as qml
         for u, v in self.graph.edges():
             weight = self.graph[u][v].get('weight', 1.0)
             coeffs.append(weight / 2)
