@@ -185,13 +185,12 @@ VQA OPTIMIZATION RESULTS
 ======================================================================
 Status                       : ✓ Completed
 Objective Value (energy)     : -0.5000000000
-Optimal Parameters           : {'θ_RY_0_0': 1.5707953973406406, ...}
+Optimal Parameters           : {'θ_q0_L0_RY': 1.5707953973406406, ...}
 Number of Qubits             : 2
 Circuit Depth                : 9
 Optimizer                    : cobyla
 Function Evaluations         : 197
 Optimizer Converged          : True
-Barren Plateau Check         : Not assessed
 Shots                        : 0 (exact expectation)
 Execution Time (s)           : 2.28
 Backend Used                 : myQLM qat.clinalg.qpu.CLinalg
@@ -203,7 +202,6 @@ Backend Used                 : myQLM qat.clinalg.qpu.CLinalg
 - **Optimizer Converged**: the optimizer's own success flag; `False` usually means `max_iterations` ran out. "Not reported" for Adam, which runs a fixed number of steps
 - **Function Evaluations**: objective evaluations performed; every value is in `results.intermediate_energies`
 - **Circuit Depth**: depth of the circuit actually executed ("Not measured" on the PennyLane path)
-- **Barren Plateau Check**: not implemented yet, always "Not assessed"
 - **Shots**: 0 means exact expectation values; otherwise energies are sampled estimates
 - **Backend Used**: the simulator that executed the job
 - **Time**: Wall-clock execution time
@@ -241,11 +239,11 @@ in model units, not Hartree.
 - Parameters: 1 × layers × qubits
 - Best for: Shallow circuits, fast execution
 
-**UCCSD** (`"uccsd"`)
+**RY chain** (`"ry_chain"`)
 - Structure: X on the first half of the qubits, then RY + CNOT per qubit
 - Parameters: number of qubits
-- Note: illustrative only; not a fermionic UCCSD, and it does not reach the
-  H2-model minimum
+- Note: illustrative only; it does not reach the H2-model minimum. Formerly
+  named `"uccsd"`, but it is not a UCCSD ansatz
 
 Qiskit circuits (`"RealAmplitudes"`, `"EfficientSU2"`, `"TwoLocal"`) and PennyLane
 template names (`"StronglyEntanglingLayers"`, `"BasicEntanglerLayers"`,

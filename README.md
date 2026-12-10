@@ -70,13 +70,12 @@ VQA OPTIMIZATION RESULTS
 ======================================================================
 Status                       : ✓ Completed
 Objective Value (energy)     : -0.5000000000
-Optimal Parameters           : {'θ_RY_0_0': 1.5707953973406406, 'θ_RY_0_1': 2.2056951336360924, ...}
+Optimal Parameters           : {'θ_q0_L0_RY': 1.5707953973406406, 'θ_q0_L0_RZ': 2.2056951336360924, ...}
 Number of Qubits             : 2
 Circuit Depth                : 9
 Optimizer                    : cobyla
 Function Evaluations         : 197
 Optimizer Converged          : True
-Barren Plateau Check         : Not assessed
 Shots                        : 0 (exact expectation)
 Execution Time (s)           : 2.28
 Backend Used                 : myQLM qat.clinalg.qpu.CLinalg
@@ -144,7 +143,9 @@ Main execution engine for managing quantum simulations and optimization.
 **Parameters:**
 - `n_qubits` (int): Number of qubits (2 for H2, 4 for LiH)
 - `backend` (str): `"qat.simulators.qubit"` (default, myQLM simulator) or `"pennylane"` (PennyLane `default.qubit`); any other name raises
-- `shots` (int): Measurement shots; `0` (the default) gives exact expectation values; e.g. `1000` adds the sampling noise of real hardware (applied on the myQLM path)
+- `shots` (int): Measurement shots; `0` (the default) gives exact expectation values; e.g. `1000` adds the sampling noise of real hardware. Applied on the myQLM path only:
+  the PennyLane path (`backend="pennylane"` or `optimizer="adam"`) computes exact values
+  and prints a warning when `shots > 0`
 - `seed` (int): Seeds NumPy, which makes `shots=0` runs reproducible (sampling with `shots > 0` is not seeded)
 - `verbose` (bool): Enable verbose output
 - `raise_on_error` (bool): Re-raise errors from `run()` (default: True); if False, a failed `VQAResults` with `error` set is returned
@@ -158,7 +159,7 @@ Variational Quantum Eigensolver for ground state energy computation.
 
 **Parameters:**
 - `hamiltonian` (str): "H2" (2 qubits) or "LiH" (4 qubits), both illustrative models (see below)
-- `ansatz` (str): "ryrz", "linear", "uccsd", a Qiskit circuit ("RealAmplitudes", "EfficientSU2", "TwoLocal") or a PennyLane template name ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers")
+- `ansatz` (str): "ryrz", "linear", "ry_chain", a Qiskit circuit ("RealAmplitudes", "EfficientSU2", "TwoLocal") or a PennyLane template name ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers")
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
 - `n_layers` (int): Number of ansatz layers
@@ -195,13 +196,14 @@ Stores and formats optimization results.
 
 **Attributes:**
 - `energy` (float): Final objective value (VQE energy; for QAOA, minus the expected cut)
-- `optimal_parameters` (dict/array): Optimized parameters
+- `optimal_parameters` (dict): Optimized angle of each parameter, by name, on every backend
+  (for `ryrz`: `θ_q{qubit}_L{layer}_{gate}`, e.g. `θ_q0_L1_RZ`)
 - `n_qubits` (int): Number of qubits used
 - `circuit_depth` (int or None): Depth of the circuit actually executed (None where not measured)
 - `n_evaluations` (int or None): Objective evaluations performed
-- `intermediate_energies` (list): Objective value of every evaluation
+- `intermediate_energies` (list): Objective value of every evaluation (for Adam: after each
+  step; `n_evaluations` also counts the evaluations its gradients need)
 - `convergence` (bool or None): The optimizer's own success flag (None for Adam, which runs a fixed number of steps)
-- `barren_plateau_detected` (None): Not assessed yet
 - `shots` (int): Shots used (0 = exact expectation values)
 - `wall_time` (float): Execution time in seconds
 - `backend` (str): Simulator that executed the job
@@ -229,7 +231,7 @@ exact minimum above.
 |--------|-------------|-----------|-------|
 | **ryrz** | Hadamards, then per layer RY and RZ on every qubit and a CNOT ring | 2LN | Default |
 | **linear** | Per layer RX on every qubit and a CNOT chain | LN | Shallow circuits |
-| **uccsd** | X on the first N/2 qubits, then RY + CNOT per qubit | N | Illustrative only: not a fermionic UCCSD, and it does not reach the H2-model minimum |
+| **ry_chain** | X on the first N/2 qubits, then RY + CNOT per qubit | N | Illustrative only; it does not reach the H2-model minimum. Formerly named `uccsd`, but it is not a UCCSD ansatz |
 | **RealAmplitudes**, **EfficientSU2**, **TwoLocal** | Qiskit circuit library (`TwoLocal` uses RY + CX) | see Qiskit | myQLM path only |
 | **StronglyEntanglingLayers**, **BasicEntanglerLayers**, **RandomLayers** | PennyLane template names | 3LN, LN, 3LN | On myQLM these are hand-written Qiskit circuits in the same spirit, not the exact PennyLane circuits; with `backend="pennylane"` or `optimizer="adam"` the real PennyLane templates run |
 
@@ -243,7 +245,7 @@ only `ryrz` and the PennyLane templates are available.
 | **COBYLA** | SciPy, via myQLM's `ScipyMinimizePlugin` | Gradient-free and robust; copes with `shots > 0` |
 | **Nelder-Mead** | SciPy, via myQLM | Simplex-based; needs many iterations |
 | **BFGS** | SciPy, via myQLM | Quasi-Newton with numerical gradients; fast with `shots=0`, stalls on sampling noise |
-| **Adam** | OpenVQA `AdamOptimizer` on PennyLane `default.qubit` | Finite-difference gradients, fixed number of steps; `ryrz` and PennyLane templates only |
+| **Adam** | OpenVQA `AdamOptimizer` on PennyLane `default.qubit` | Finite-difference gradients, fixed number of steps; `ryrz` and PennyLane templates only. With the myQLM backend it still runs on PennyLane, and prints a warning |
 
 ## Running PennyLane and Qiskit Circuits on myQLM
 

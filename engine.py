@@ -9,6 +9,7 @@ execution, optimization, and result collection across different backends.
 import ast
 import re
 import time
+import warnings
 import numpy as np
 from typing import Dict, Any, Optional, Tuple
 from qat.qpus import get_default_qpu
@@ -29,13 +30,11 @@ class VQAResults:
         self.circuit_depth: int = None
         self.n_evaluations: int = None
         self.convergence: Optional[bool] = None
-        self.barren_plateau_detected: Optional[bool] = None
         self.wall_time: float = 0.0
         self.backend: str = None
         self.shots: int = None
         self.optimizer_name: str = None
         self.intermediate_energies: list = []
-        self.eigenvalues: np.ndarray = None
         self.success: bool = False
         self.error: str = None
     
@@ -62,7 +61,6 @@ class VQAResults:
             f"Optimizer                    : {self.optimizer_name}",
             f"Function Evaluations         : {shown(self.n_evaluations)}",
             f"Optimizer Converged          : {shown(self.convergence)}",
-            f"Barren Plateau Check         : {shown(self.barren_plateau_detected, 'Not assessed')}",
             f"Shots                        : {shots}",
             f"Execution Time (s)           : {self.wall_time:.2f}",
             f"Backend Used                 : {shown(self.backend)}",
@@ -89,6 +87,27 @@ def record_optimizer_metadata(results: VQAResults, qlm_result) -> None:
     match = re.search(r"success:\s*(True|False)", meta.get("optimizer_data") or "")
     if match:
         results.convergence = match.group(1) == "True"
+
+
+def warn_pennylane_path(engine, optimizer_name: str) -> None:
+    """Warn when the PennyLane path runs something other than what the engine asked for.
+    
+    The PennyLane path runs on default.qubit with exact expectation values. It is
+    used for backend="pennylane" and for optimizer="adam" on any backend.
+    """
+    changes = []
+    if not engine.is_pennylane:
+        changes.append(
+            f"optimizer='{optimizer_name}' runs on PennyLane default.qubit, not on the "
+            f"requested myQLM backend ({engine.executor_name})"
+        )
+    if engine.shots > 0:
+        changes.append(
+            f"shots={engine.shots} is ignored: the PennyLane path computes exact "
+            "expectation values (results.shots is 0)"
+        )
+    if changes:
+        warnings.warn("; ".join(changes) + ".", UserWarning, stacklevel=3)
 
 
 def _executor_name(qpu) -> str:

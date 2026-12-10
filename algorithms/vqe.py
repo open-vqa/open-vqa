@@ -15,7 +15,7 @@ from pennylane import templates
 from scipy.optimize import minimize
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
-from openvqa.engine import VQAResults, record_optimizer_metadata
+from openvqa.engine import VQAResults, record_optimizer_metadata, warn_pennylane_path
 from openvqa.interop.pennylane_to_qlm import template_to_qiskit, available_templates
 from openvqa.mathematical_tools import ScipyMinimizePluginMethod
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
@@ -30,7 +30,7 @@ class VQE:
     Parameters:
         hamiltonian (str): Built-in illustrative model "H2" (2 qubits) or "LiH" (4 qubits);
             override build_hamiltonian() for other Hamiltonians
-        ansatz (str): Ansatz circuit type (e.g., "uccsd", "ryrz", "linear", "RealAmplitudes")
+        ansatz (str): Ansatz circuit type (e.g., "ryrz", "linear", "ry_chain", "RealAmplitudes")
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 100)
         n_layers (int): Number of ansatz layers (default: 2)
@@ -58,7 +58,7 @@ class VQE:
 
     # Public, discoverable option lists (intended for notebooks / quick inspection)
     SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "adam")
-    SUPPORTED_ANSATZ_INTERNAL = ("ryrz", "linear", "uccsd")
+    SUPPORTED_ANSATZ_INTERNAL = ("ryrz", "linear", "ry_chain")
     SUPPORTED_ANSATZ_QISKIT = ("RealAmplitudes", "EfficientSU2", "TwoLocal")
     # Ansatze the PennyLane path (backend="pennylane" or optimizer="adam") can build
     SUPPORTED_ANSATZ_PENNYLANE = ("ryrz", "StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers")
@@ -88,6 +88,11 @@ class VQE:
         # Validate ansatz choice: an unknown name must not silently become another circuit
         known_ansatz = self.SUPPORTED_ANSATZ_INTERNAL + self.SUPPORTED_ANSATZ_QISKIT + tuple(available_templates())
         ansatz_key = ansatz.lower() if isinstance(ansatz, str) else None
+        if ansatz_key == "uccsd":
+            raise ValueError(
+                "Ansatz 'uccsd' was renamed to 'ry_chain': it is a simple illustrative circuit "
+                "(X gates, then RY and CNOT), not a real UCCSD ansatz."
+            )
         if ansatz_key not in [a.lower() for a in known_ansatz]:
             raise ValueError(f"Ansatz {ansatz!r} not supported. Choose from: {list(known_ansatz)}")
         if self.optimizer_name == "adam" and ansatz_key not in [a.lower() for a in self.SUPPORTED_ANSATZ_PENNYLANE]:
@@ -138,11 +143,14 @@ class VQE:
     
     def _build_ansatz_ryrz(self, n_qubits: int, n_layers: int) -> QuantumCircuit:
         """Build RY-RZ parametric ansatz."""
+        # Created in the order the gates use them, so each name matches its gate:
+        # θ_q{qubit}_L{layer}_{gate}. myQLM orders parameters by name, and this
+        # naming keeps the order (and so the optimization) of earlier versions.
         params = []
         for layer in range(n_layers):
-            for qubit in range(n_qubits):
-                params.append(Parameter(f"θ_RY_{layer}_{qubit}"))
-                params.append(Parameter(f"θ_RZ_{layer}_{qubit}"))
+            for gate in ("RY", "RZ"):
+                for qubit in range(n_qubits):
+                    params.append(Parameter(f"θ_q{qubit}_L{layer}_{gate}"))
         
         self.n_params = len(params)
         
@@ -199,19 +207,19 @@ class VQE:
         
         return qc, params
     
-    def _build_ansatz_uccsd(self, n_qubits: int) -> tuple:
-        """Build an illustrative RY/CNOT circuit named after UCCSD.
+    def _build_ansatz_ry_chain(self, n_qubits: int) -> tuple:
+        """Build a simple illustrative circuit: X on the first half of the qubits,
+        then one RY and one CNOT per qubit around a ring.
         
-        Not a fermionic singles-and-doubles ansatz; it does not reach the
-        minimum of the H2-labelled model.
+        It does not reach the minimum of the H2-labelled model, which makes it an
+        example of an ansatz that cannot represent the answer.
         """
-        # Simplified UCCSD for small systems
         params = [Parameter(f"t_{i}") for i in range(n_qubits)]
         self.n_params = len(params)
         
         qc = QuantumCircuit(n_qubits)
         
-        # Initialize in reference state (HF)
+        # X on the first half of the qubits
         for q in range(n_qubits // 2):
             qc.x(q)
         
@@ -228,8 +236,8 @@ class VQE:
             qc, params = self._build_ansatz_ryrz(n_qubits, self.n_layers)
         elif self.ansatz_name.lower() == "linear":
             qc, params = self._build_ansatz_linear(n_qubits, self.n_layers)
-        elif self.ansatz_name.lower() == "uccsd":
-            qc, params = self._build_ansatz_uccsd(n_qubits)
+        elif self.ansatz_name.lower() == "ry_chain":
+            qc, params = self._build_ansatz_ry_chain(n_qubits)
         elif self.ansatz_name.lower() == "realamplitudes":
             from qiskit.circuit.library import RealAmplitudes
             qc = RealAmplitudes(n_qubits, reps=self.n_layers)
@@ -318,8 +326,8 @@ class VQE:
         qpu_with_optimizer = optimizer | qpu
         result = qpu_with_optimizer.submit(job)
         
-        results.energy = result.value
-        results.optimal_parameters = result.parameter_map
+        results.energy = float(result.value)
+        results.optimal_parameters = {name: float(v) for name, v in result.parameter_map.items()}
         results.backend = engine.executor_name
         results.shots = nbshots
         record_optimizer_metadata(results, result)
@@ -328,6 +336,7 @@ class VQE:
 
     def execute_pennylane(self, engine) -> VQAResults:
         """Execute VQE using PennyLane (fallback path when backend is PennyLane)."""
+        warn_pennylane_path(engine, self.optimizer_name)
         results = VQAResults()
         results.optimizer_name = self.optimizer_name
         # default.qubit is created without shots, so expectations are exact here
@@ -401,6 +410,13 @@ class VQE:
                     qml.CNOT(wires=[n_qubits - 1, 0])
 
         n_params = int(np.prod(weight_shape))
+        # Names for results.optimal_parameters, in the order of the flattened weights.
+        # ryrz uses the same names as its circuit on the myQLM path.
+        if ansatz_key == 'ryrz':
+            param_names = [f"θ_q{q}_L{layer}_{gate}" for layer in range(self.n_layers)
+                           for gate in ("RY", "RZ") for q in range(n_qubits)]
+        else:
+            param_names = [f"p_{i}" for i in range(n_params)]
 
         dev = qml.device('default.qubit', wires=n_qubits)
 
@@ -473,7 +489,7 @@ class VQE:
             final_energy = cost(x)
             results.n_evaluations += 1
             results.energy = float(final_energy)
-            results.optimal_parameters = np.array(x, dtype=float)
+            results.optimal_parameters = dict(zip(param_names, np.asarray(x, dtype=float).tolist()))
             # A fixed number of Adam steps is run; convergence is not tested
             results.n_qubits = n_qubits
             return results
@@ -492,7 +508,7 @@ class VQE:
         )
 
         results.energy = float(res.fun)
-        results.optimal_parameters = np.array(res.x, dtype=float)
+        results.optimal_parameters = dict(zip(param_names, np.asarray(res.x, dtype=float).tolist()))
         results.convergence = bool(res.success)
         results.n_evaluations = len(results.intermediate_energies)
         results.n_qubits = n_qubits

@@ -12,7 +12,7 @@ from qiskit.circuit import Parameter
 import networkx as nx
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
-from openvqa.engine import VQAResults, record_optimizer_metadata
+from openvqa.engine import VQAResults, record_optimizer_metadata, warn_pennylane_path
 from openvqa.interop.pennylane_to_qlm import available_templates, template_to_qiskit
 from openvqa.mathematical_tools import ScipyMinimizePluginMethod
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
@@ -302,8 +302,8 @@ class QAOA:
         qpu_with_optimizer = optimizer | qpu
         result = qpu_with_optimizer.submit(job)
         
-        results.energy = result.value
-        results.optimal_parameters = result.parameter_map
+        results.energy = float(result.value)
+        results.optimal_parameters = {name: float(v) for name, v in result.parameter_map.items()}
         results.backend = engine.executor_name
         results.shots = nbshots
         record_optimizer_metadata(results, result)
@@ -313,6 +313,7 @@ class QAOA:
     def execute_pennylane(self, engine) -> VQAResults:
         """Execute QAOA using PennyLane when engine backend is PennyLane."""
         self._check_engine_qubits(engine)
+        warn_pennylane_path(engine, self.optimizer_name)
         results = VQAResults()
         results.optimizer_name = self.optimizer_name
         # default.qubit is created without shots, so expectations are exact here
@@ -367,6 +368,8 @@ class QAOA:
                     qml.RX(2 * beta, wires=q)
 
         n_params = 2 * p
+        # Same names as the circuit on the myQLM path: γ_0, β_0, γ_1, β_1, ...
+        param_names = [f"{angle}_{layer}" for layer in range(p) for angle in ("γ", "β")]
         dev = qml.device('default.qubit', wires=n_qubits)
 
         @qml.qnode(dev)
@@ -433,7 +436,7 @@ class QAOA:
             final_energy = cost(x)
             results.n_evaluations += 1
             results.energy = float(final_energy)
-            results.optimal_parameters = np.array(x, dtype=float)
+            results.optimal_parameters = dict(zip(param_names, np.asarray(x, dtype=float).tolist()))
             # A fixed number of Adam steps is run; convergence is not tested
             results.n_qubits = n_qubits
             return results
@@ -446,8 +449,8 @@ class QAOA:
 
         res = minimize(tracked_cost, x0, method=method, options={"maxiter": self.max_iterations})
 
-        results.energy = res.fun
-        results.optimal_parameters = res.x
+        results.energy = float(res.fun)
+        results.optimal_parameters = dict(zip(param_names, np.asarray(res.x, dtype=float).tolist()))
         results.convergence = bool(res.success)
         results.n_evaluations = len(results.intermediate_energies)
         results.n_qubits = n_qubits
