@@ -67,7 +67,8 @@ print(results)
 print(f"Energy: {results.energy:.10f} (exact minimum: -0.5)")
 ```
 
-**Output** (from a real run; parameters shortened, `Execution Time` varies):
+**Output** (from a real run; parameters shortened; `Execution Time` varies, and
+`Function Evaluations` can differ a little between runs):
 ```
 ======================================================================
 VQA OPTIMIZATION RESULTS
@@ -228,7 +229,8 @@ Stores and formats optimization results.
 Both are small illustrative models named after molecules, not molecular
 Hamiltonians: there is no geometry, basis set or qubit mapping behind them, so
 their energies are in model units, not Hartree. Compare VQE results with the
-exact minimum above.
+exact minimum above. LiH is harder: VQE often stops above its minimum, in a local
+minimum.
 
 *Extensible*: Add custom Hamiltonians by extending the VQE class.
 
@@ -257,8 +259,9 @@ only `ryrz` and the PennyLane templates are available.
 **Which one to use:** start with COBYLA. With `shots=0`, BFGS is often faster. With
 `shots > 0`, use COBYLA: BFGS and Nelder-Mead get lost in the sampling noise.
 
-**`optimizer_options`** (a dict) is used on the PennyLane path only (`backend="pennylane"`
-or `optimizer="adam"`); the myQLM path does not use it.
+**`optimizer_options`** (a dict) works on the PennyLane path only (`backend="pennylane"`
+or `optimizer="adam"`). Unknown names are refused, and options that a run does not
+use give a warning.
 
 | Option | Default | Meaning |
 |--------|---------|---------|
@@ -327,6 +330,30 @@ engine = VQA_myQLM(n_qubits=2)
 algorithm = CustomVQE(ansatz="ryrz")
 results = engine.run(algorithm)
 ```
+
+### Custom Ansatz
+
+Return your own Qiskit circuit and its parameters from `build_ansatz()`:
+
+```python
+from qiskit import QuantumCircuit
+from qiskit.circuit import Parameter
+
+class MyAnsatzVQE(VQE):
+    def build_ansatz(self, n_qubits):
+        circuit = QuantumCircuit(n_qubits)
+        params = [Parameter(f"θ_{q}") for q in range(n_qubits)]
+        for q in range(n_qubits):
+            circuit.ry(params[q], q)
+        for q in range(n_qubits - 1):
+            circuit.cx(q, q + 1)
+        return circuit, params
+
+results = VQA_myQLM(n_qubits=2).run(MyAnsatzVQE(hamiltonian="H2"))
+```
+
+This runs on the myQLM backend. `backend="pennylane"` and `optimizer="adam"` build
+their circuit in PennyLane, so they refuse a custom `build_ansatz()` rather than ignore it.
 
 ### Multiple Optimizers Comparison
 
@@ -440,7 +467,7 @@ Before opening a pull request, run the tests; see [CONTRIBUTING.md](CONTRIBUTING
 - [Variational Quantum Eigensolver (VQE)](https://arxiv.org/abs/1509.04279)
 - [Quantum Approximate Optimization (QAOA)](https://arxiv.org/abs/1411.4028)
 - [QLM Documentation](https://myqlm.github.io/)
-- [Qiskit Documentation](https://qiskit.org/)
+- [Qiskit 0.46 documentation](https://quantum.cloud.ibm.com/docs/en/api/qiskit/0.46), the version OpenVQA uses
 - Optimizers: COBYLA (Powell, 1994), Nelder-Mead (Nelder & Mead, 1965), BFGS (Broyden,
   Fletcher, Goldfarb and Shanno, 1970), [Adam (Kingma & Ba, 2014)](https://arxiv.org/abs/1412.6980)
 

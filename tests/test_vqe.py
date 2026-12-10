@@ -3,6 +3,9 @@ import warnings
 
 import numpy as np
 import pytest
+from qat.core import Observable, Term
+from qiskit import QuantumCircuit
+from qiskit.circuit import Parameter
 from qiskit.quantum_info import SparsePauliOp, Statevector
 
 from openvqa import VQA_myQLM, VQE
@@ -128,6 +131,44 @@ def test_wrong_number_of_qubits_is_refused(hamiltonian, n_qubits):
 def test_unknown_hamiltonian_is_refused():
     with pytest.raises(ValueError, match="Unknown Hamiltonian"):
         VQA_myQLM(n_qubits=2).run(VQE(hamiltonian="He"))
+
+
+class CustomHamiltonianVQE(VQE):  # the README's "Custom Hamiltonian" example
+    def build_hamiltonian(self, n_qubits):
+        terms = [Term(0.5, [], []), Term(0.25, ["Z"], [0]), Term(0.25, ["X", "X"], [0, 1])]
+        return Observable(n_qubits, pauli_terms=terms)
+
+
+class CustomAnsatzVQE(VQE):  # the README's "Custom Ansatz" example
+    def build_ansatz(self, n_qubits):
+        circuit = QuantumCircuit(n_qubits)
+        params = [Parameter(f"θ_{q}") for q in range(n_qubits)]
+        for q in range(n_qubits):
+            circuit.ry(params[q], q)
+        for q in range(n_qubits - 1):
+            circuit.cx(q, q + 1)
+        return circuit, params
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+def test_readme_custom_hamiltonian_example(backend):
+    algorithm = CustomHamiltonianVQE(ansatz="ryrz", max_iterations=300)
+    exact = np.linalg.eigvalsh(np.asarray(algorithm.build_hamiltonian(2).to_matrix(sparse=False))).min()
+    result = VQA_myQLM(n_qubits=2, seed=42, backend=backend).run(algorithm)
+    assert result.energy == pytest.approx(exact, abs=1e-3)
+
+
+def test_readme_custom_ansatz_example_runs_on_myqlm():
+    result = VQA_myQLM(n_qubits=2, seed=42).run(CustomAnsatzVQE(hamiltonian="H2", max_iterations=200))
+    assert result.energy == pytest.approx(H2_EXACT, abs=1e-6)
+    assert set(result.optimal_parameters) == {"θ_0", "θ_1"}
+
+
+@pytest.mark.parametrize("engine, optimizer", [({"backend": "pennylane"}, "cobyla"), ({}, "adam")],
+                         ids=["PennyLane", "Adam"])
+def test_custom_ansatz_is_refused_on_the_pennylane_path(engine, optimizer):
+    with pytest.raises(ValueError, match="custom build_ansatz"):
+        VQA_myQLM(n_qubits=2, **engine).run(CustomAnsatzVQE(hamiltonian="H2", optimizer=optimizer))
 
 
 @pytest.mark.parametrize("removed", ["feature_map", "embedding"])

@@ -110,6 +110,34 @@ def warn_pennylane_path(engine, optimizer_name: str) -> None:
         warnings.warn("; ".join(changes) + ".", UserWarning, stacklevel=3)
 
 
+# optimizer_options names and the runs that use them (README: "Supported Optimizers")
+ADAM_OPTIONS = ("learning_rate", "beta1", "beta2", "epsilon", "finite_diff_eps")
+START_OPTIONS = ("initial_point", "init_scale")  # starting angles on the PennyLane path
+
+
+def check_optimizer_options(optimizer_options) -> None:
+    """Refuse option names that no run uses: a typo would otherwise be ignored silently."""
+    if not isinstance(optimizer_options, dict):
+        raise ValueError(f"optimizer_options must be a dict, got {optimizer_options!r}.")
+    unknown = sorted(set(optimizer_options) - set(ADAM_OPTIONS + START_OPTIONS))
+    if unknown:
+        raise ValueError(
+            f"Unknown optimizer_options {unknown}. Choose from: {list(ADAM_OPTIONS + START_OPTIONS)}"
+        )
+
+
+def warn_unused_optimizer_options(optimizer_options: dict, used: tuple) -> None:
+    """Warn about optimizer_options that this run does not use."""
+    unused = sorted(set(optimizer_options) - set(used))
+    if unused:
+        warnings.warn(
+            f"optimizer_options {unused} are ignored in this run: Adam's settings apply to "
+            "optimizer='adam' only, and initial_point and init_scale to backend='pennylane' "
+            "or optimizer='adam' only.",
+            UserWarning, stacklevel=3,
+        )
+
+
 def _executor_name(qpu) -> str:
     """Name the simulator at the bottom of a myQLM plugin stack."""
     for _ in range(10):

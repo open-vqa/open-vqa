@@ -14,7 +14,9 @@ from pennylane import templates
 from scipy.optimize import minimize
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
-from openvqa.engine import VQAResults, record_optimizer_metadata, warn_pennylane_path
+from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
+                            ADAM_OPTIONS, START_OPTIONS, check_optimizer_options,
+                            warn_unused_optimizer_options)
 from openvqa.interop.pennylane_to_qlm import template_to_qiskit, available_templates
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 
@@ -32,9 +34,10 @@ class VQE:
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 100)
         n_layers (int): Number of ansatz layers (default: 2)
-        optimizer_options (dict): Additional optimizer-specific options (e.g., learning_rate for adam).
-            On the PennyLane path also initial_point (one angle per parameter) or
-            init_scale (spread of the random starting angles, default 0.1)
+        optimizer_options (dict): Adam's settings (learning_rate, beta1, beta2, epsilon,
+            finite_diff_eps) and, on the PennyLane path, initial_point or init_scale;
+            see README "Supported Optimizers". Unknown names are refused, and names
+            that a run does not use give a warning.
     
     Example:
         >>> algorithm = VQE(
@@ -98,6 +101,7 @@ class VQE:
                 f"optimizer='adam' currently runs on the PennyLane simulator, which supports "
                 f"ansatz in {list(self.SUPPORTED_ANSATZ_PENNYLANE)}; got {ansatz!r}."
             )
+        check_optimizer_options(self.optimizer_options)
         
         self.hamiltonian = None
         self.n_params = None
@@ -285,6 +289,7 @@ class VQE:
         # For Adam, use a direct PennyLane evaluation loop with the local AdamOptimizer.
         if self.optimizer_name == "adam":
             return self.execute_pennylane(engine)
+        warn_unused_optimizer_options(self.optimizer_options, used=())
 
         results = VQAResults()
         results.optimizer_name = self.optimizer_name
@@ -331,7 +336,16 @@ class VQE:
 
     def execute_pennylane(self, engine) -> VQAResults:
         """Execute VQE using PennyLane (fallback path when backend is PennyLane)."""
+        # A build_ansatz() override returns a Qiskit circuit for the myQLM path; the
+        # PennyLane path builds its circuit itself and would silently not use it
+        if type(self).build_ansatz is not VQE.build_ansatz:
+            raise ValueError(
+                "A custom build_ansatz() runs on the myQLM backend only; backend='pennylane' "
+                "and optimizer='adam' build their circuit in PennyLane and would not use it."
+            )
         warn_pennylane_path(engine, self.optimizer_name)
+        used = ADAM_OPTIONS + START_OPTIONS if self.optimizer_name == "adam" else START_OPTIONS
+        warn_unused_optimizer_options(self.optimizer_options, used)
         results = VQAResults()
         results.optimizer_name = self.optimizer_name
         # default.qubit is created without shots, so expectations are exact here

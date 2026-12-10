@@ -11,7 +11,9 @@ from qiskit.circuit import Parameter
 import networkx as nx
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
-from openvqa.engine import VQAResults, record_optimizer_metadata, warn_pennylane_path
+from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
+                            ADAM_OPTIONS, START_OPTIONS, check_optimizer_options,
+                            warn_unused_optimizer_options)
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 import pennylane as qml
 from scipy.optimize import minimize
@@ -30,9 +32,10 @@ class QAOA:
         max_iterations (int): Maximum optimization iterations (default: 50)
         p (int): QAOA depth: the number of layers, each a problem layer built from the
             graph and a mixer layer (default: 1)
-        optimizer_options (dict): Additional optimizer-specific options (e.g., learning_rate for adam).
-            On the PennyLane path also initial_point (one angle per parameter) or
-            init_scale (spread of the random starting angles, default 0.1)
+        optimizer_options (dict): Adam's settings (learning_rate, beta1, beta2, epsilon,
+            finite_diff_eps) and, on the PennyLane path, initial_point or init_scale;
+            see README "Supported Optimizers". Unknown names are refused, and names
+            that a run does not use give a warning.
     
     Example:
         >>> algorithm = QAOA(
@@ -90,6 +93,7 @@ class QAOA:
             raise ValueError(f"graph_size must be an integer of at least 2, got {graph_size!r}.")
         if isinstance(p, bool) or not isinstance(p, int) or p < 1:
             raise ValueError(f"p (the number of QAOA layers) must be a positive integer, got {p!r}.")
+        check_optimizer_options(self.optimizer_options)
         
         self.graph = None
         self.n_params = None  # Will be set when building circuit
@@ -203,6 +207,7 @@ class QAOA:
         # For Adam, use a direct PennyLane evaluation loop with the local AdamOptimizer.
         if self.optimizer_name == "adam":
             return self.execute_pennylane(engine)
+        warn_unused_optimizer_options(self.optimizer_options, used=())
 
         results = VQAResults()
         results.optimizer_name = self.optimizer_name
@@ -247,6 +252,8 @@ class QAOA:
         """Execute QAOA using PennyLane when engine backend is PennyLane."""
         self._check_engine_qubits(engine)
         warn_pennylane_path(engine, self.optimizer_name)
+        used = ADAM_OPTIONS + START_OPTIONS if self.optimizer_name == "adam" else START_OPTIONS
+        warn_unused_optimizer_options(self.optimizer_options, used)
         results = VQAResults()
         results.optimizer_name = self.optimizer_name
         # default.qubit is created without shots, so expectations are exact here

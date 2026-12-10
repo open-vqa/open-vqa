@@ -41,6 +41,8 @@ Recommended order: VQE first, then QAOA.
 - **QAOA tutorial:** expected cut 2.0 on the triangle, with probability 1/6 on each
   of the six best splits. On the square: 3.0 with `p=1`, 4.0 with `p=2`.
 - With `shots > 0` the numbers change from run to run; the tutorials explain why.
+- The number of evaluations can differ a little between runs, even with `shots=0` and
+  the same seed; the energies do not.
 
 ## Troubleshooting
 

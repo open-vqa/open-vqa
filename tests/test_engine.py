@@ -84,3 +84,41 @@ def test_warning_names_exactly_what_was_switched(algorithm, engine, optimizer, e
     else:
         assert ours == []
     assert result.success
+
+
+@pytest.mark.parametrize("algorithm", [VQE, QAOA])
+def test_unknown_optimizer_options_are_refused(algorithm):
+    with pytest.raises(ValueError, match="Unknown optimizer_options"):
+        algorithm(optimizer_options={"learning rate": 0.1})  # a typo: space instead of _
+
+
+# engine settings, optimizer, optimizer_options, the names the warning must list ([] = no warning)
+OPTION_CASES = [
+    (dict(), "cobyla", {"learning_rate": 0.1}, ["learning_rate"]),
+    (dict(), "cobyla", {"init_scale": 0.2}, ["init_scale"]),
+    (dict(backend="pennylane"), "cobyla", {"init_scale": 0.2}, []),
+    (dict(backend="pennylane"), "cobyla", {"learning_rate": 0.1, "init_scale": 0.2}, ["learning_rate"]),
+    (dict(), "adam", {"learning_rate": 0.1, "init_scale": 0.2}, []),
+]
+
+
+@pytest.mark.parametrize("algorithm", ["VQE", "QAOA"])
+@pytest.mark.parametrize("engine, optimizer, options, expected", OPTION_CASES)
+def test_warning_names_unused_optimizer_options(algorithm, engine, optimizer, options, expected):
+    if algorithm == "VQE":
+        alg = VQE(hamiltonian="H2", optimizer=optimizer, max_iterations=20, optimizer_options=options)
+        n_qubits = 2
+    else:
+        alg = QAOA(graph_size=3, optimizer=optimizer, max_iterations=20, optimizer_options=options)
+        n_qubits = 3
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = VQA_myQLM(n_qubits=n_qubits, seed=1, **engine).run(alg)
+    about_options = [str(w.message) for w in caught if "optimizer_options" in str(w.message)]
+    if expected:
+        assert len(about_options) == 1, about_options
+        for name in options:
+            assert (f"'{name}'" in about_options[0]) == (name in expected), about_options[0]
+    else:
+        assert about_options == []
+    assert result.success
