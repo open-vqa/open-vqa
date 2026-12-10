@@ -1,0 +1,33 @@
+# Runs the tests, including the notebooks, on every push and pull request,
+# on each system myQLM publishes packages for.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest runs on Apple silicon; myQLM has no packages for Intel Macs
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.12"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"  # the oldest supported Python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install the tested versions and OpenVQA
+        run: python -m pip install -r requirements.txt
+      - name: Install pytest
+        run: python -m pip install -e ".[test]"
+      - name: Run the tests
+        run: python -m pytest

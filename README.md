@@ -16,6 +16,10 @@ A unified, easy-to-use interface for running Variational Quantum Algorithms (VQA
 **Python version:** use Python 3.10, 3.11 or 3.12 (tested on 3.10 and 3.12).
 Python 3.13 and newer do not work yet, because myQLM publishes no builds for them.
 
+**Systems:** Windows, Linux, and macOS on Apple silicon (M1 or newer); myQLM publishes
+no builds for Intel Macs. Tested by hand on Windows. The automatic tests run on all three
+systems on every push (see the **Actions** tab on GitHub).
+
 ```bash
 git clone https://github.com/open-vqa/open-vqa.git
 cd open-vqa
@@ -414,6 +418,8 @@ To extend OpenVQA:
 2. **Add new Ansatz**: Extend `VQE.build_ansatz()`
 3. **Add new Algorithm**: Create new class inheriting from algorithm template
 4. **Add new Backend**: Extend `VQA_myQLM` with backend support
+
+Before opening a pull request, run the tests; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Citation
 

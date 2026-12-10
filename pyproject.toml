@@ -27,6 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 notebooks = ["jupyterlab", "notebook", "ipykernel", "ipywidgets", "matplotlib", "pylatexenc"]
+test = ["pytest>=8,<9"]
 
 [project.urls]
 Repository = "https://github.com/open-vqa/open-vqa"
@@ -43,3 +44,15 @@ packages = [
 
 [tool.setuptools.dynamic]
 version = {attr = "openvqa.__version__"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: runs the tutorial and demo notebooks (a few minutes)"]
+# Notices from inside the pinned qiskit 0.46 and myqlm-interop 1.9, not from OpenVQA
+filterwarnings = [
+    "ignore:pkg_resources is deprecated:UserWarning",
+    "ignore::DeprecationWarning:qiskit",
+    "ignore::DeprecationWarning:qat",
+    # Windows-only notice from pyzmq when the notebook tests start a kernel
+    "ignore:Proactor event loop does not implement add_reader:RuntimeWarning",
+]

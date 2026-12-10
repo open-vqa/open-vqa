@@ -1,0 +1,151 @@
+"""QAOA on MaxCut: the tutorial's known answers, settings checks, and the results it reports."""
+import itertools
+import warnings
+
+import networkx as nx
+import numpy as np
+import pytest
+from qat.lang.AQASM import Program, X
+from qat.qpus import get_default_qpu
+from qiskit.quantum_info import SparsePauliOp, Statevector
+
+from openvqa import VQA_myQLM, QAOA
+
+TRIANGLE = [(0, 1), (1, 2), (0, 2)]
+SQUARE = [(0, 1), (1, 2), (2, 3), (3, 0)]
+WEIGHTED_TRIANGLE = [(0, 1, 1.0), (1, 2, 1.7), (0, 2, 0.6)]
+
+
+def graph(edges):
+    """A graph from (u, v) or (u, v, weight) edges; weight 1 when not given."""
+    g = nx.Graph()
+    for u, v, *weight in edges:
+        g.add_edge(u, v, weight=weight[0] if weight else 1.0)
+    return g
+
+
+def cut_value(g, groups):
+    return sum(data["weight"] for u, v, data in g.edges(data=True) if groups[u] != groups[v])
+
+
+def max_cut(g):
+    return max(cut_value(g, groups) for groups in itertools.product([0, 1], repeat=g.number_of_nodes()))
+
+
+def run(g, engine=None, **settings):
+    algorithm = QAOA(graph_size=g.number_of_nodes(), **settings)
+    algorithm.graph = g
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # Adam's "runs on PennyLane" warning
+        result = VQA_myQLM(n_qubits=g.number_of_nodes(), seed=0, **(engine or {})).run(algorithm)
+    return result, algorithm
+
+
+def test_energy_of_every_split_is_minus_its_cut():
+    g = graph(WEIGHTED_TRIANGLE)
+    algorithm = QAOA(graph_size=3)
+    algorithm.graph = g
+    observable = algorithm.build_observable()
+    for groups in itertools.product([0, 1], repeat=3):
+        program = Program()
+        qubits = program.qalloc(3)
+        for qubit, group in zip(qubits, groups):
+            if group:
+                X(qubit)
+        job = program.to_circ().to_job("OBS", observable=observable)
+        assert get_default_qpu().submit(job).value == pytest.approx(-cut_value(g, groups), abs=1e-9)
+
+
+@pytest.mark.parametrize("edges, p, expected", [(TRIANGLE, 1, 2.0), (SQUARE, 1, 3.0), (SQUARE, 2, 4.0)],
+                         ids=["triangle p=1", "square p=1", "square p=2"])
+def test_tutorial_expected_cuts(edges, p, expected):
+    result, _ = run(graph(edges), p=p, max_iterations=300)
+    assert -result.energy == pytest.approx(expected, abs=1e-3)
+
+
+def test_assigned_graph_is_used():
+    g = graph(WEIGHTED_TRIANGLE)
+    result, algorithm = run(g, p=2, max_iterations=200)
+    assert algorithm.graph is g
+    assert 0 < -result.energy <= max_cut(g) + 1e-9
+
+
+def test_random_graph_when_none_is_assigned():
+    result = VQA_myQLM(n_qubits=4, seed=3).run(QAOA(graph_size=4, max_iterations=50))
+    assert result.success and result.energy < 0
+
+
+@pytest.mark.parametrize("ansatz", QAOA.SUPPORTED_ANSATZ)
+def test_each_ansatz_runs(ansatz):
+    result, _ = run(graph(TRIANGLE), ansatz=ansatz, max_iterations=60)
+    assert 0 < -result.energy <= 2 + 1e-9
+
+
+@pytest.mark.parametrize("engine, optimizer", [({"backend": "pennylane"}, "cobyla"), ({}, "adam")],
+                         ids=["PennyLane", "Adam"])
+def test_pennylane_path_finds_the_triangle_cut(engine, optimizer):
+    result, _ = run(graph(TRIANGLE), engine=engine, optimizer=optimizer, max_iterations=100,
+                    optimizer_options={"learning_rate": 0.05})
+    assert result.backend == "PennyLane default.qubit"
+    assert -result.energy == pytest.approx(2.0, abs=1e-2)
+
+
+@pytest.mark.parametrize("engine, optimizer", [({}, "cobyla"), ({"backend": "pennylane"}, "cobyla"), ({}, "adam")],
+                         ids=["myQLM", "PennyLane", "Adam"])
+def test_optimal_parameters_are_named_angles_on_every_path(engine, optimizer):
+    g = graph(WEIGHTED_TRIANGLE)
+    result, algorithm = run(g, engine=engine, optimizer=optimizer, p=2, max_iterations=150,
+                            optimizer_options={"learning_rate": 0.05})
+    assert set(result.optimal_parameters) == {"γ_0", "β_0", "γ_1", "β_1"}
+    assert all(type(angle) is float for angle in result.optimal_parameters.values())
+    # The same angles, put by name into the circuit the myQLM path runs, give the reported energy
+    circuit, params = algorithm.build_circuit()
+    state = Statevector(circuit.assign_parameters({p: result.optimal_parameters[p.name] for p in params}))
+    total_weight = sum(data["weight"] for _, _, data in g.edges(data=True))
+    minus_cut = SparsePauliOp.from_sparse_list(
+        [("ZZ", [u, v], data["weight"] / 2) for u, v, data in g.edges(data=True)] + [("", [], -total_weight / 2)], 3)
+    assert float(np.real(state.expectation_value(minus_cut))) == pytest.approx(result.energy, abs=1e-6)
+
+
+@pytest.mark.parametrize("settings, message", [
+    (dict(problem="maxsat"), "not supported"),
+    (dict(graph_size=1), "graph_size"),
+    (dict(graph_size=3.0), "graph_size"),
+    (dict(p=0), "number of QAOA layers"),
+    (dict(ansatz="nope"), "not supported"),
+    (dict(optimizer="adam", ansatz="RealAmplitudes"), "optimizer='adam'"),
+])
+def test_invalid_settings_are_refused_when_created(settings, message):
+    with pytest.raises(ValueError, match=message):
+        QAOA(**settings)
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+def test_engine_qubits_must_match_graph_size(backend):
+    with pytest.raises(ValueError, match=r"Use VQA_myQLM\(n_qubits=4\)"):
+        VQA_myQLM(n_qubits=2, backend=backend).run(QAOA(graph_size=4))
+
+
+def test_graph_nodes_must_be_numbered_from_zero():
+    algorithm = QAOA(graph_size=3)
+    algorithm.graph = nx.relabel_nodes(graph(TRIANGLE), {0: "a", 1: "b", 2: "c"})
+    with pytest.raises(ValueError, match="labelled 0"):
+        VQA_myQLM(n_qubits=3).run(algorithm)
+
+
+def test_graph_must_have_graph_size_nodes():
+    algorithm = QAOA(graph_size=4)
+    algorithm.graph = graph(TRIANGLE)
+    with pytest.raises(ValueError, match="graph_size=4"):
+        VQA_myQLM(n_qubits=4).run(algorithm)
+
+
+def test_pennylane_backend_refuses_an_ansatz():
+    with pytest.raises(ValueError, match="PennyLane path"):
+        VQA_myQLM(n_qubits=3, backend="pennylane").run(QAOA(graph_size=3, ansatz="RealAmplitudes"))
+
+
+@pytest.mark.parametrize("removed", ["feature_map", "embedding"])
+def test_data_encodings_are_not_qaoa_options(removed):
+    with pytest.raises(TypeError, match=removed):
+        QAOA(**{removed: "ZZFeatureMap"})

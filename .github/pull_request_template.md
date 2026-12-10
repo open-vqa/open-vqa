@@ -14,6 +14,7 @@ Describe the tests you ran and how you verified these changes.
 ## Checklist
 - [ ] I have read the [CONTRIBUTING](../CONTRIBUTING.md) guide.
 - [ ] I have added tests that prove my fix is effective or that my feature works.
+- [ ] `python -m pytest` passes (see [CONTRIBUTING](../CONTRIBUTING.md)).
 - [ ] I have added necessary documentation (if appropriate).
 - [ ] I have ensured that my code follows the style guidelines of this project.
 - [ ] I confirm that this pull request is created to merge into the `staging` branch.

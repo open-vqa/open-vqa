@@ -1,0 +1,136 @@
+"""VQE: the tutorial's known answers, settings checks, and the results it reports."""
+import warnings
+
+import numpy as np
+import pytest
+from qiskit.quantum_info import SparsePauliOp, Statevector
+
+from openvqa import VQA_myQLM, VQE
+from openvqa.interop.pennylane_to_qlm import available_templates
+
+# Exact lowest energies of the two toy models, as stated in the README and tutorial
+H2_EXACT = -0.5
+LIH_EXACT = -1.983153
+
+# The "H2" model in Qiskit's qubit order (rightmost letter = qubit 0)
+H2_OPERATOR = SparsePauliOp.from_list([("II", 0.5), ("IZ", 0.5), ("ZI", 0.5), ("XX", 0.25), ("YY", 0.25)])
+
+# Tutorial table: what each ansatz reaches on the H2 model (COBYLA, 2 layers, 300 iterations)
+TUTORIAL_TABLE = {
+    "ryrz": -0.5, "linear": -0.5, "ry_chain": 0.0,
+    "RealAmplitudes": -0.5, "EfficientSU2": -0.5, "TwoLocal": -0.5,
+    "StronglyEntanglingLayers": -0.5, "BasicEntanglerLayers": -0.5, "RandomLayers": -0.5,
+}
+
+
+def run(n_qubits=2, engine=None, **settings):
+    settings.setdefault("hamiltonian", "H2")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # Adam's "runs on PennyLane" warning
+        return VQA_myQLM(n_qubits=n_qubits, seed=42, **(engine or {})).run(VQE(**settings))
+
+
+@pytest.mark.parametrize("hamiltonian, n_qubits, exact", [("H2", 2, H2_EXACT), ("LiH", 4, LIH_EXACT)])
+def test_documented_exact_energy_matches_the_operator(hamiltonian, n_qubits, exact):
+    matrix = np.asarray(VQE(hamiltonian=hamiltonian).build_hamiltonian(n_qubits).to_matrix(sparse=False))
+    assert np.linalg.eigvalsh(matrix).min() == pytest.approx(exact, abs=1e-6)
+
+
+def test_tutorial_run_reaches_the_exact_energy():
+    r = run(ansatz="ryrz", optimizer="cobyla", n_layers=2, max_iterations=300)
+    assert r.success and r.convergence is True
+    assert r.energy == pytest.approx(H2_EXACT, abs=1e-6)
+    assert r.shots == 0 and r.backend.startswith("myQLM")
+    assert r.n_evaluations == len(r.intermediate_energies) > 0
+
+
+def test_tutorial_table_lists_every_ansatz():
+    every_ansatz = VQE.SUPPORTED_ANSATZ_INTERNAL + VQE.SUPPORTED_ANSATZ_QISKIT + tuple(available_templates())
+    assert set(TUTORIAL_TABLE) == set(every_ansatz)
+
+
+@pytest.mark.parametrize("ansatz, expected", TUTORIAL_TABLE.items())
+def test_each_ansatz_gives_the_tutorial_result(ansatz, expected):
+    r = run(ansatz=ansatz, n_layers=2, max_iterations=300)
+    assert r.energy == pytest.approx(expected, abs=0.02)
+    assert r.energy >= H2_EXACT - 1e-9  # with exact energies, never below the true minimum
+
+
+@pytest.mark.parametrize("ansatz", VQE.SUPPORTED_ANSATZ_PENNYLANE)
+def test_pennylane_backend_reaches_the_exact_energy(ansatz):
+    r = run(engine={"backend": "pennylane"}, ansatz=ansatz, max_iterations=300)
+    assert r.backend == "PennyLane default.qubit"
+    assert r.energy == pytest.approx(H2_EXACT, abs=0.02)
+    assert r.energy >= H2_EXACT - 1e-9
+
+
+def test_adam_reaches_the_exact_energy_and_counts_its_evaluations():
+    r = run(ansatz="ryrz", optimizer="adam", max_iterations=150, optimizer_options={"learning_rate": 0.1})
+    assert r.energy == pytest.approx(H2_EXACT, abs=0.01)
+    n_params = len(r.optimal_parameters)
+    assert len(r.intermediate_energies) == 150  # one energy per step
+    assert r.n_evaluations == 150 * (1 + 2 * n_params) + 1  # plus the evaluations its gradients need
+    assert r.convergence is None  # a fixed number of steps; convergence is not tested
+
+
+def test_lih_runs_and_stays_above_the_exact_energy():
+    r = run(n_qubits=4, hamiltonian="LiH", ansatz="ryrz", max_iterations=300)
+    assert r.success
+    assert LIH_EXACT - 1e-9 <= r.energy < 0
+
+
+def energy_on_the_myqlm_circuit(parameters):
+    """Put angles by name into the ryrz circuit that the myQLM path runs, and compute the H2 energy."""
+    circuit, params = VQE(ansatz="ryrz").build_ansatz(2)
+    bound = circuit.assign_parameters({p: parameters[p.name] for p in params})
+    return float(np.real(Statevector(bound).expectation_value(H2_OPERATOR)))
+
+
+@pytest.mark.parametrize("engine, optimizer", [({}, "cobyla"), ({"backend": "pennylane"}, "cobyla"), ({}, "adam")],
+                         ids=["myQLM", "PennyLane", "Adam"])
+def test_optimal_parameters_are_named_angles_on_every_path(engine, optimizer):
+    r = run(engine=engine, ansatz="ryrz", optimizer=optimizer, max_iterations=150,
+            optimizer_options={"learning_rate": 0.1})
+    names = {f"θ_q{q}_L{layer}_{gate}" for q in range(2) for layer in range(2) for gate in ("RY", "RZ")}
+    assert set(r.optimal_parameters) == names
+    assert all(type(angle) is float for angle in r.optimal_parameters.values())
+    assert type(r.energy) is float
+    assert energy_on_the_myqlm_circuit(r.optimal_parameters) == pytest.approx(r.energy, abs=1e-6)
+
+
+def test_ryrz_parameter_names_match_their_gates():
+    circuit, _ = VQE(ansatz="ryrz", n_layers=3).build_ansatz(3)
+    for instruction in circuit.data:
+        gate = instruction.operation.name
+        if gate in ("ry", "rz"):
+            (param,) = instruction.operation.params[0].parameters
+            qubit = circuit.find_bit(instruction.qubits[0]).index
+            assert param.name.startswith(f"θ_q{qubit}_") and param.name.endswith(gate.upper())
+
+
+@pytest.mark.parametrize("settings, message", [
+    (dict(optimizer="newton"), "not supported"),
+    (dict(ansatz="nope"), "not supported"),
+    (dict(ansatz="uccsd"), "ry_chain"),
+    (dict(ansatz="RealAmplitudes", optimizer="adam"), "optimizer='adam'"),
+])
+def test_invalid_settings_are_refused_when_created(settings, message):
+    with pytest.raises(ValueError, match=message):
+        VQE(**settings)
+
+
+@pytest.mark.parametrize("hamiltonian, n_qubits", [("H2", 4), ("LiH", 2)])
+def test_wrong_number_of_qubits_is_refused(hamiltonian, n_qubits):
+    with pytest.raises(ValueError, match="uses exactly"):
+        VQA_myQLM(n_qubits=n_qubits).run(VQE(hamiltonian=hamiltonian))
+
+
+def test_unknown_hamiltonian_is_refused():
+    with pytest.raises(ValueError, match="Unknown Hamiltonian"):
+        VQA_myQLM(n_qubits=2).run(VQE(hamiltonian="He"))
+
+
+@pytest.mark.parametrize("removed", ["feature_map", "embedding"])
+def test_data_encodings_are_not_vqe_options(removed):
+    with pytest.raises(TypeError, match=removed):
+        VQE(**{removed: "AngleEmbedding"})
