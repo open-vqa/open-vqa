@@ -166,7 +166,7 @@ Variational Quantum Eigensolver for ground state energy computation.
 **Parameters:**
 - `hamiltonian` (str): "H2" (2 qubits) or "LiH" (4 qubits), both illustrative models (see below)
 - `ansatz` (str): "ryrz", "linear", "ry_chain", a Qiskit circuit ("RealAmplitudes", "EfficientSU2", "TwoLocal") or a PennyLane template name ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers")
-- `optimizer` (str): "cobyla", "nelder-mead", "bfgs", or "adam"
+- `optimizer` (str): "cobyla", "nelder-mead", "bfgs", "spsa" or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
 - `n_layers` (int): Number of ansatz layers
 - `optimizer_options` (dict): e.g. `{"learning_rate": 0.05}` for Adam
@@ -182,7 +182,7 @@ Quantum Approximate Optimization Algorithm for combinatorial problems.
 **Parameters:**
 - `problem` (str): "maxcut" (currently the only problem)
 - `graph_size` (int): Number of nodes (= qubits); the engine must use the same `n_qubits`
-- `optimizer` (str): "cobyla", "nelder-mead", "bfgs", or "adam"
+- `optimizer` (str): "cobyla", "nelder-mead", "bfgs", "spsa" or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
 - `p` (int): QAOA depth: the number of layers, each a problem layer built from the graph
   and a mixer layer
@@ -255,10 +255,11 @@ only `ryrz` and the PennyLane templates are available.
 | **COBYLA** | SciPy, via myQLM's `ScipyMinimizePlugin` | Gradient-free and robust; copes with `shots > 0` |
 | **Nelder-Mead** | SciPy, via myQLM | Simplex-based; needs many iterations and struggles with `shots > 0` |
 | **BFGS** | SciPy, via myQLM | Quasi-Newton with numerical gradients; fast with `shots=0`, stalls on sampling noise |
+| **SPSA** | myQLM's `SPSAMinimizePlugin` | Made for `shots > 0`: compares two energies per iteration, whatever the number of angles. Needs many iterations (try 150 or more); myQLM backend only |
 | **Adam** | OpenVQA `AdamOptimizer` on PennyLane `default.qubit` | Finite-difference gradients, fixed number of steps; `ryrz` and PennyLane templates only. With the myQLM backend it still runs on PennyLane, and prints a warning |
 
 **Which one to use:** start with COBYLA. With `shots=0`, BFGS is often faster. With
-`shots > 0`, use COBYLA: BFGS and Nelder-Mead get lost in the sampling noise.
+`shots > 0`, use SPSA or COBYLA: BFGS and Nelder-Mead get lost in the sampling noise.
 
 **`optimizer_options`** (a dict) works on the PennyLane path only (`backend="pennylane"`
 or `optimizer="adam"`). Unknown names are refused, and options that a run does not
@@ -470,7 +471,7 @@ Before opening a pull request, run the tests; see [CONTRIBUTING.md](CONTRIBUTING
 - [QLM Documentation](https://myqlm.github.io/)
 - [Qiskit 0.46 documentation](https://quantum.cloud.ibm.com/docs/en/api/qiskit/0.46), the version OpenVQA uses
 - Optimizers: COBYLA (Powell, 1994), Nelder-Mead (Nelder & Mead, 1965), BFGS (Broyden,
-  Fletcher, Goldfarb and Shanno, 1970), [Adam (Kingma & Ba, 2014)](https://arxiv.org/abs/1412.6980)
+  Fletcher, Goldfarb and Shanno, 1970), SPSA (Spall, 1992), [Adam (Kingma & Ba, 2014)](https://arxiv.org/abs/1412.6980)
 
 ## License
 

@@ -16,7 +16,7 @@ from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
                             ADAM_OPTIONS, START_OPTIONS, check_optimizer_options,
-                            warn_unused_optimizer_options)
+                            warn_unused_optimizer_options, spsa_step, measure_final_energy)
 from openvqa.interop.pennylane_to_qlm import template_to_qiskit, available_templates
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 
@@ -31,7 +31,7 @@ class VQE:
         hamiltonian (str): Built-in illustrative model "H2" (2 qubits) or "LiH" (4 qubits);
             override build_hamiltonian() for other Hamiltonians
         ansatz (str): Ansatz circuit type (e.g., "ryrz", "linear", "ry_chain", "RealAmplitudes")
-        optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", or "adam" (default: "cobyla")
+        optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", "spsa" or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 100)
         n_layers (int): Number of ansatz layers (default: 2)
         optimizer_options (dict): Adam's settings (learning_rate, beta1, beta2, epsilon,
@@ -53,12 +53,13 @@ class VQE:
         - "cobyla": Constrained Optimization BY Linear Approximation (default)
         - "nelder-mead": Nelder-Mead simplex algorithm
         - "bfgs": Broyden–Fletcher–Goldfarb–Shanno algorithm
+        - "spsa": Simultaneous Perturbation Stochastic Approximation, for shots > 0 (myQLM only)
         - "adam": Adaptive Moment Estimation (gradient-based); currently runs on the
           PennyLane simulator, so the ansatz must be in SUPPORTED_ANSATZ_PENNYLANE
     """
 
     # Public, discoverable option lists (intended for notebooks / quick inspection)
-    SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "adam")
+    SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "spsa", "adam")
     SUPPORTED_ANSATZ_INTERNAL = ("ryrz", "linear", "ry_chain")
     SUPPORTED_ANSATZ_QISKIT = ("RealAmplitudes", "EfficientSU2", "TwoLocal")
     # Ansatze the PennyLane path (backend="pennylane" or optimizer="adam") can build
@@ -317,7 +318,8 @@ class VQE:
         job = qlm_circuit.to_job(job_type="OBS", observable=self.hamiltonian, nbshots=nbshots)
         
         # Create optimizer
-        optimizer = engine.create_optimizer(self.optimizer_name, self.max_iterations)
+        optimizer = engine.create_optimizer(self.optimizer_name, self.max_iterations,
+                                            step=spsa_step(self.hamiltonian, shared_angles=False))
         
         # Run optimization
         if engine.verbose:
@@ -331,6 +333,8 @@ class VQE:
         results.backend = engine.executor_name
         results.shots = nbshots
         record_optimizer_metadata(results, result)
+        if self.optimizer_name == "spsa":
+            measure_final_energy(results, qlm_circuit, self.hamiltonian, qpu)
         
         return results
 

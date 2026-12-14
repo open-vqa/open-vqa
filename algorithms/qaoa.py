@@ -13,7 +13,7 @@ from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
                             ADAM_OPTIONS, START_OPTIONS, check_optimizer_options,
-                            warn_unused_optimizer_options)
+                            warn_unused_optimizer_options, spsa_step, measure_final_energy)
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 import pennylane as qml
 from scipy.optimize import minimize
@@ -28,7 +28,7 @@ class QAOA:
         problem (str): Problem type; "maxcut" is currently the only one
         graph_size (int): Number of graph nodes, which is the number of qubits;
             the engine needs the same n_qubits
-        optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", or "adam" (default: "cobyla")
+        optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", "spsa" or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 50)
         p (int): QAOA depth: the number of layers, each a problem layer built from the
             graph and a mixer layer (default: 1)
@@ -57,11 +57,12 @@ class QAOA:
         - "cobyla": Constrained Optimization BY Linear Approximation (default)
         - "nelder-mead": Nelder-Mead simplex algorithm
         - "bfgs": Broyden–Fletcher–Goldfarb–Shanno algorithm
+        - "spsa": Simultaneous Perturbation Stochastic Approximation, for shots > 0 (myQLM only)
         - "adam": Adaptive Moment Estimation (gradient-based)
     """
 
     # Public, discoverable option lists (intended for notebooks / quick inspection)
-    SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "adam")
+    SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "spsa", "adam")
     SUPPORTED_PROBLEMS = ("maxcut",)
     
     def __init__(
@@ -231,7 +232,8 @@ class QAOA:
         job = qlm_circuit.to_job(job_type="OBS", observable=observable, nbshots=nbshots)
         
         # Create optimizer
-        optimizer = engine.create_optimizer(self.optimizer_name, self.max_iterations)
+        optimizer = engine.create_optimizer(self.optimizer_name, self.max_iterations,
+                                            step=spsa_step(observable, shared_angles=True))
         
         # Run optimization
         if engine.verbose:
@@ -245,6 +247,8 @@ class QAOA:
         results.backend = engine.executor_name
         results.shots = nbshots
         record_optimizer_metadata(results, result)
+        if self.optimizer_name == "spsa":
+            measure_final_energy(results, qlm_circuit, observable, qpu)
         
         return results
 

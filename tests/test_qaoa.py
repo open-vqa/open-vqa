@@ -84,8 +84,8 @@ def test_pennylane_path_finds_the_triangle_cut(engine, optimizer):
     assert -result.energy == pytest.approx(2.0, abs=1e-2)
 
 
-@pytest.mark.parametrize("engine, optimizer", [({}, "cobyla"), ({"backend": "pennylane"}, "cobyla"), ({}, "adam")],
-                         ids=["myQLM", "PennyLane", "Adam"])
+@pytest.mark.parametrize("engine, optimizer", [({}, "cobyla"), ({"backend": "pennylane"}, "cobyla"), ({}, "adam"),
+                                               ({}, "spsa")], ids=["myQLM", "PennyLane", "Adam", "SPSA"])
 def test_optimal_parameters_are_named_angles_on_every_path(engine, optimizer):
     g = graph(WEIGHTED_TRIANGLE)
     result, algorithm = run(g, engine=engine, optimizer=optimizer, p=2, max_iterations=150,

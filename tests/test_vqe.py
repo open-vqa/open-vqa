@@ -76,6 +76,26 @@ def test_adam_reaches_the_exact_energy_and_counts_its_evaluations():
     assert r.convergence is None  # a fixed number of steps; convergence is not tested
 
 
+def test_spsa_copes_with_shot_noise():
+    r = run(engine={"shots": 1000}, ansatz="ryrz", optimizer="spsa", max_iterations=150)
+    assert r.shots == 1000 and r.backend.startswith("myQLM")
+    # Judge the angles by their exact energy; the reported one is a noisy estimate of it
+    exact = energy_on_the_myqlm_circuit(r.optimal_parameters)
+    assert H2_EXACT - 1e-9 <= exact < -0.4
+    assert r.energy == pytest.approx(exact, abs=0.15)
+
+
+def test_spsa_reports_the_energy_of_the_angles_it_returns():
+    r = run(ansatz="ryrz", optimizer="spsa", max_iterations=20)
+    assert r.energy == pytest.approx(energy_on_the_myqlm_circuit(r.optimal_parameters), abs=1e-6)
+    assert r.n_evaluations == len(r.intermediate_energies) == 2 * 20 + 1
+
+
+def test_spsa_is_refused_on_the_pennylane_backend():
+    with pytest.raises(ValueError, match="myQLM backend only"):
+        run(engine={"backend": "pennylane"}, optimizer="spsa")
+
+
 def test_lih_runs_and_stays_above_the_exact_energy():
     r = run(n_qubits=4, hamiltonian="LiH", ansatz="ryrz", max_iterations=300)
     assert r.success

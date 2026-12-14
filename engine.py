@@ -13,7 +13,7 @@ import warnings
 import numpy as np
 from typing import Optional
 from qat.qpus import get_default_qpu
-from qat.plugins import ScipyMinimizePlugin
+from qat.plugins import ScipyMinimizePlugin, SPSAMinimizePlugin
 
 
 class VQAResults:
@@ -138,6 +138,29 @@ def warn_unused_optimizer_options(optimizer_options: dict, used: tuple) -> None:
         )
 
 
+def spsa_step(observable, shared_angles: bool) -> float:
+    """SPSA step length for this Hamiltonian, so that its energy scale does not matter.
+    
+    In VQE each angle drives one gate, so the largest coefficient sets the scale. In
+    QAOA every angle is shared by all edges or nodes, so all the coefficients count.
+    """
+    sizes = [abs(term.coeff) for term in observable.terms if len(term.op) > 0]
+    scale = (sum(sizes) if shared_angles else max(sizes)) if sizes else 0
+    return 1.0 / scale if scale > 0 else 1.0
+
+
+def measure_final_energy(results: VQAResults, circuit, observable, qpu) -> None:
+    """Replace results.energy by the energy at results.optimal_parameters.
+    
+    myQLM's SPSA reports the energy of a shifted trial point instead.
+    """
+    job = circuit.bind_variables(results.optimal_parameters).to_job(
+        job_type="OBS", observable=observable, nbshots=results.shots)
+    results.energy = float(qpu.submit(job).value)
+    results.intermediate_energies.append(results.energy)
+    results.n_evaluations = len(results.intermediate_energies)
+
+
 def _executor_name(qpu) -> str:
     """Name the simulator at the bottom of a myQLM plugin stack."""
     for _ in range(10):
@@ -238,6 +261,11 @@ class VQA_myQLM:
         start_time = time.time()
         
         try:
+            if self.is_pennylane and getattr(algorithm, "optimizer_name", None) == "spsa":
+                raise ValueError(
+                    "optimizer='spsa' runs on the myQLM backend only: it is made for runs with "
+                    "shots > 0, which the PennyLane path does not use."
+                )
             # backend="pennylane" runs the algorithm's PennyLane path; otherwise myQLM
             if self.is_pennylane and hasattr(algorithm, 'execute_pennylane'):
                 results = algorithm.execute_pennylane(self)
@@ -263,13 +291,15 @@ class VQA_myQLM:
             results.wall_time = time.time() - start_time
             return results
     
-    def create_optimizer(self, optimizer_name: str = "cobyla", max_iterations: int = 100):
+    def create_optimizer(self, optimizer_name: str = "cobyla", max_iterations: int = 100,
+                         step: float = 1.0):
         """
         Create an optimizer plugin for QLM.
         
         Parameters:
-            optimizer_name (str): Name of optimizer (cobyla, nelder-mead, bfgs)
+            optimizer_name (str): Name of optimizer (cobyla, nelder-mead, bfgs, spsa)
             max_iterations (int): Maximum number of iterations
+            step (float): Step length of SPSA (see spsa_step); the others do not use it
         
         Returns:
             Optimizer plugin for QLM
@@ -282,5 +312,9 @@ class VQA_myQLM:
                 tol=1e-6,
                 options={"maxiter": max_iterations}
             )
+        elif optimizer_name_lower == "spsa":
+            # c is the shift between the two energies compared in each iteration. myQLM's
+            # default, 0.01, gives a difference far smaller than the noise of 1000 shots.
+            return SPSAMinimizePlugin(maxiter=max_iterations, a=step, c=0.2)
         else:
             raise ValueError(f"Unknown optimizer: {optimizer_name}")
