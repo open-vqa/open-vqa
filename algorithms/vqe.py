@@ -6,12 +6,16 @@ Finds the ground state energy of a Hamiltonian using a parameterized ansatz circ
 and classical optimization.
 """
 
+import math
+import numbers
+
 import numpy as np
 from qiskit import QuantumCircuit
 from qiskit.circuit import Parameter
 import pennylane as qml
 from pennylane import templates
 from scipy.optimize import minimize
+from scipy.sparse.linalg import eigsh
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
@@ -28,8 +32,9 @@ class VQE:
     Computes the ground state energy of a Hamiltonian using a variational ansatz.
     
     Parameters:
-        hamiltonian (str): Built-in illustrative model "H2" (2 qubits) or "LiH" (4 qubits);
-            override build_hamiltonian() for other Hamiltonians
+        hamiltonian (str): "ising" (a chain of any number of qubits, 2 or more), or the
+            illustrative models "H2" (2 qubits) and "LiH" (4 qubits); override
+            build_hamiltonian() for other Hamiltonians
         ansatz (str): Ansatz circuit type (e.g., "ryrz", "linear", "ry_chain", "RealAmplitudes")
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", "spsa" or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 100)
@@ -38,6 +43,8 @@ class VQE:
             finite_diff_eps) and, on the PennyLane path, initial_point or init_scale;
             see README "Supported Optimizers". Unknown names are refused, and names
             that a run does not use give a warning.
+        field (float): Strength h of the field in the "ising" model, any real number
+            (default: 1.0). Refused for the other models, which have no field
     
     Example:
         >>> algorithm = VQE(
@@ -73,6 +80,7 @@ class VQE:
         max_iterations: int = 100,
         n_layers: int = 2,
         optimizer_options: dict = None,
+        field: float = None,
     ):
         self.hamiltonian_name = hamiltonian
         self.ansatz_name = ansatz
@@ -103,6 +111,13 @@ class VQE:
                 f"ansatz in {list(self.SUPPORTED_ANSATZ_PENNYLANE)}; got {ansatz!r}."
             )
         check_optimizer_options(self.optimizer_options)
+        
+        if field is not None:
+            if str(hamiltonian).lower() != "ising":
+                raise ValueError(f"field applies to hamiltonian='ising' only, not to {hamiltonian!r}.")
+            if isinstance(field, bool) or not isinstance(field, numbers.Real) or not math.isfinite(field):
+                raise ValueError(f"field must be a finite real number, got {field!r}.")
+        self.field = 1.0 if field is None else float(field)
         
         self.hamiltonian = None
         self.n_params = None
@@ -142,6 +157,14 @@ class VQE:
             Term(0.025, ["Y", "Y"], [2, 3]),
         ]
         return Observable(4, pauli_terms=terms, constant_coeff=0.0)
+    
+    def _build_ising_hamiltonian(self, n_qubits: int) -> Observable:
+        """Build the transverse-field Ising chain with open ends:
+        H = -sum_i Z_i Z_(i+1) - field * sum_i X_i
+        """
+        terms = [Term(-1.0, ["Z", "Z"], [i, i + 1]) for i in range(n_qubits - 1)]
+        terms += [Term(-self.field, ["X"], [i]) for i in range(n_qubits)]
+        return Observable(n_qubits, pauli_terms=terms, constant_coeff=0.0)
     
     def _build_ansatz_ryrz(self, n_qubits: int, n_layers: int) -> QuantumCircuit:
         """Build RY-RZ parametric ansatz."""
@@ -281,8 +304,25 @@ class VQE:
                     f"The LiH model uses exactly 4 qubits; got n_qubits={n_qubits}. Use VQA_myQLM(n_qubits=4)."
                 )
             return self._build_lih_hamiltonian()
+        elif self.hamiltonian_name.lower() == "ising":
+            if n_qubits < 2:
+                raise ValueError(f"The Ising chain needs at least 2 qubits; got n_qubits={n_qubits}.")
+            return self._build_ising_hamiltonian(n_qubits)
         else:
             raise ValueError(f"Unknown Hamiltonian: {self.hamiltonian_name}")
+    
+    def exact_energy(self, n_qubits: int) -> float:
+        """Exact lowest energy of this Hamiltonian, to compare a VQE result with.
+        
+        Computed classically from the full matrix, whose size doubles with each qubit,
+        so it is limited to 14 qubits.
+        """
+        if n_qubits > 14:
+            raise ValueError(f"exact_energy() is limited to 14 qubits; got n_qubits={n_qubits}.")
+        observable = self.build_hamiltonian(n_qubits)
+        if n_qubits <= 6:
+            return float(np.linalg.eigvalsh(np.asarray(observable.to_matrix(sparse=False)))[0])
+        return float(eigsh(observable.to_matrix(sparse=True), k=1, which="SA", return_eigenvectors=False)[0])
     
     def execute(self, engine, qpu) -> VQAResults:
         """Execute VQE algorithm."""

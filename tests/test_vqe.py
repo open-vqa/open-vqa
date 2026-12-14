@@ -148,6 +148,37 @@ def test_wrong_number_of_qubits_is_refused(hamiltonian, n_qubits):
         VQA_myQLM(n_qubits=n_qubits).run(VQE(hamiltonian=hamiltonian))
 
 
+@pytest.mark.parametrize("field", [0, 0.37, 1.0, -1.25, 2.718])
+def test_ising_exact_energy_for_any_field(field):
+    # Two spins can be solved by hand: the lowest energy is -sqrt(1 + 4 field^2)
+    assert VQE(hamiltonian="ising", field=field).exact_energy(2) == pytest.approx(-np.sqrt(1 + 4 * field ** 2))
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+def test_vqe_solves_the_two_spin_ising_chain(backend):
+    vqe = VQE(hamiltonian="ising", field=0.37, max_iterations=500)
+    r = VQA_myQLM(n_qubits=2, seed=42, backend=backend).run(vqe)
+    assert r.energy == pytest.approx(vqe.exact_energy(2), abs=0.01)
+
+
+def test_exact_energy_is_the_same_by_both_methods():
+    vqe = VQE(hamiltonian="ising")  # field defaults to 1; 7 qubits use the sparse solver
+    matrix = np.asarray(vqe.build_hamiltonian(7).to_matrix(sparse=False))
+    assert vqe.exact_energy(7) == pytest.approx(np.linalg.eigvalsh(matrix)[0])
+    with pytest.raises(ValueError, match="limited to 14 qubits"):
+        vqe.exact_energy(15)
+
+
+@pytest.mark.parametrize("settings, message", [
+    (dict(hamiltonian="H2", field=0.5), "'ising' only"),
+    (dict(hamiltonian="ising", field="strong"), "real number"),
+    (dict(hamiltonian="ising", field=float("nan")), "real number"),
+])
+def test_wrong_field_is_refused(settings, message):
+    with pytest.raises(ValueError, match=message):
+        VQE(**settings)
+
+
 def test_unknown_hamiltonian_is_refused():
     with pytest.raises(ValueError, match="Unknown Hamiltonian"):
         VQA_myQLM(n_qubits=2).run(VQE(hamiltonian="He"))

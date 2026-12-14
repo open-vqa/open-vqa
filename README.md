@@ -164,7 +164,8 @@ Main execution engine for managing quantum simulations and optimization.
 Variational Quantum Eigensolver for ground state energy computation.
 
 **Parameters:**
-- `hamiltonian` (str): "H2" (2 qubits) or "LiH" (4 qubits), both illustrative models (see below)
+- `hamiltonian` (str): "ising" (any number of qubits), or the illustrative models "H2" (2 qubits) and "LiH" (4 qubits); see below
+- `field` (float): Strength of the field in the "ising" model, any real number (default 1.0)
 - `ansatz` (str): "ryrz", "linear", "ry_chain", a Qiskit circuit ("RealAmplitudes", "EfficientSU2", "TwoLocal") or a PennyLane template name ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers")
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", "spsa" or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
@@ -174,6 +175,7 @@ Variational Quantum Eigensolver for ground state energy computation.
 **Methods:**
 - `build_ansatz(n_qubits)` → (QuantumCircuit, params)
 - `build_hamiltonian(n_qubits)` → Observable
+- `exact_energy(n_qubits)` → the exact lowest energy, computed classically (up to 14 qubits)
 - `execute(engine, qpu)` → VQAResults
 
 #### QAOA (Algorithm)
@@ -226,8 +228,19 @@ Stores and formats optimization results.
 |-------------|--------|------------|---------------|
 | **H2** | 2 | 0.5 I + 0.5 Z0 + 0.5 Z1 + 0.25 X0X1 + 0.25 Y0Y1 | -0.5 |
 | **LiH** | 4 | 10 Pauli terms plus a constant (-0.198) | -1.983153 |
+| **ising** | 2 or more | -(Z0Z1 + Z1Z2 + ...) - `field` (X0 + X1 + ...) | `exact_energy(n_qubits)` |
 
-Both are small illustrative models named after molecules, not molecular
+**Ising chain:** a row of spins. Neighbours want to point the same way, and `field`, any
+real number, pushes each spin sideways. Unlike H2 and LiH, its lowest state is entangled,
+so longer chains are a real test: VQE often stops above the exact energy.
+
+```python
+vqe = VQE(hamiltonian="ising", field=0.37, max_iterations=500)
+result = VQA_myQLM(n_qubits=4, seed=42).run(vqe)
+print(result.energy, "exact:", vqe.exact_energy(4))
+```
+
+H2 and LiH are small illustrative models named after molecules, not molecular
 Hamiltonians: there is no geometry, basis set or qubit mapping behind them, so
 their energies are in model units, not Hartree. Compare VQE results with the
 exact minimum above. LiH is harder: VQE often stops above its minimum, in a local

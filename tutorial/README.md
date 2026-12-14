@@ -1,6 +1,6 @@
 # OpenVQA notebooks
 
-Two tutorials to learn with, and two demos to experiment with. Every notebook
+Three tutorials to learn with, and two demos to experiment with. Every notebook
 runs from top to bottom in about a minute or less, and compares its results
 with an answer you can check yourself.
 
@@ -22,10 +22,11 @@ Step-by-step guide, with conda and venv options and checks that everything works
 
 | Notebook | What you do | Answer to compare with |
 |----------|-------------|------------------------|
-| [vqe_tutorial.ipynb](vqe_tutorial.ipynb) | Find the lowest energy of a 2-qubit model, watch the optimizer, compare optimizers, add measurement noise | −0.5, computed exactly in the notebook |
+| [vqe_tutorial.ipynb](vqe_tutorial.ipynb) | Find the lowest energy of a 2-qubit model, watch the optimizer, compare optimizers, add measurement noise and try SPSA, an optimizer made for it | −0.5, computed exactly in the notebook |
 | [qaoa_tutorial.ipynb](qaoa_tutorial.ipynb) | Solve MaxCut on a triangle, see which splits QAOA picks, compare 1 and 2 layers on a square | Maximum cut 2 (triangle) and 4 (square), found by checking every split |
+| [ising_tutorial.ipynb](ising_tutorial.ipynb) | Solve a chain of spins, change its field to any value, make the chain longer | `exact_energy()`, computed for every run |
 
-Recommended order: VQE first, then QAOA.
+Recommended order: VQE first, then QAOA or the Ising chain.
 
 ## Demos: experiment
 
@@ -43,6 +44,8 @@ Recommended order: VQE first, then QAOA.
 - With `shots > 0` the numbers change from run to run; the tutorials explain why.
 - The number of evaluations can differ a little between runs, even with `shots=0` and
   the same seed; the energies do not.
+- **Ising tutorial (step 3):** VQE matches the exact energy for 2 and 3 spins, and stops above it for
+  4 and 5 (by about 0.15 and 0.20).
 
 ## Troubleshooting
 
