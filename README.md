@@ -23,6 +23,7 @@ systems on every push (see the **Actions** tab on GitHub).
 ```bash
 git clone https://github.com/open-vqa/open-vqa.git
 cd open-vqa
+git checkout alpha1.1   # the branch with the current version; main does not have OpenVQA yet
 
 # Tested versions of every library, plus OpenVQA itself (editable)
 python -m pip install -r requirements.txt
