@@ -389,7 +389,8 @@ result = VQA_myQLM(n_qubits=4).run(vqe)    # result.optimal_parameters: θ_0, θ
 ```
 
 A template that takes several arrays still gets one `weights` array: slice it inside your
-function. The [PennyLane tutorial](tutorial/pennylane_tutorial.ipynb) compares three circuits.
+function. The [PennyLane tutorial](tutorial/pennylane_tutorial.ipynb) also shows
+`pennylane_ansatz_to_qlm` on its own, and compares three circuits.
 
 ### Multiple Optimizers Comparison
 
