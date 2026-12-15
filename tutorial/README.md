@@ -1,6 +1,6 @@
 # OpenVQA notebooks
 
-Three tutorials to learn with, and two demos to experiment with. Every notebook
+Four tutorials to learn with, and two demos to experiment with. Every notebook
 runs from top to bottom in about a minute or less, and compares its results
 with an answer you can check yourself.
 
@@ -25,8 +25,9 @@ Step-by-step guide, with conda and venv options and checks that everything works
 | [vqe_tutorial.ipynb](vqe_tutorial.ipynb) | Find the lowest energy of a 2-qubit model, watch the optimizer, compare optimizers, add measurement noise and try SPSA, an optimizer made for it | −0.5, computed exactly in the notebook |
 | [qaoa_tutorial.ipynb](qaoa_tutorial.ipynb) | Solve MaxCut on a triangle, see which splits QAOA picks, compare 1 and 2 layers on a square | Maximum cut 2 (triangle) and 4 (square), found by checking every split |
 | [ising_tutorial.ipynb](ising_tutorial.ipynb) | Solve a chain of spins, change its field to any value, make the chain longer | `exact_energy()`, computed for every run |
+| [pennylane_tutorial.ipynb](pennylane_tutorial.ipynb) | Run PennyLane circuits on myQLM, use your own PennyLane circuit in VQE, compare three circuits | PennyLane's own result, and `exact_energy()` |
 
-Recommended order: VQE first, then QAOA or the Ising chain.
+Recommended order: VQE first, then QAOA or the Ising chain; the PennyLane tutorial after the Ising chain.
 
 ## Demos: experiment
 
@@ -46,6 +47,9 @@ Recommended order: VQE first, then QAOA or the Ising chain.
   the same seed; the energies do not.
 - **Ising tutorial (step 3):** VQE matches the exact energy for 2 and 3 spins, and stops above it for
   4 and 5 (by about 0.15 and 0.20).
+- **PennyLane tutorial:** PennyLane and myQLM give the same value in step 1; in step 3
+  SimplifiedTwoDesign and the circuit built from the problem come within about 0.02 of the
+  exact energy, StronglyEntanglingLayers stays about 0.26 above it.
 
 ## Troubleshooting
 

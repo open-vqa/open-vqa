@@ -145,3 +145,12 @@ def test_qiskit_feature_map_runs_on_myqlm_after_full_decomposition():
     expected = Statevector(feature_map).reverse_qargs().data  # myQLM puts qubit 0 first
     converted = qiskit_to_qlm(feature_map.decompose(reps=10))
     assert fidelity(expected, myqlm_state(converted)) == pytest.approx(1, abs=1e-9)
+
+
+def test_trainable_angles_give_the_same_circuit_once_bound():
+    from openvqa.interop.pennylane import pennylane_ansatz_to_qlm
+    weights = angles(2, 3, 3)
+    sel = lambda w: qml.StronglyEntanglingLayers(w, wires=W3)
+    circuit = pennylane_ansatz_to_qlm(sel, (2, 3, 3), wires=W3)
+    bound = circuit.bind_variables({f"θ_{i}": float(v) for i, v in enumerate(weights.ravel())})
+    assert fidelity(pennylane_state(sel, W3, weights), myqlm_state(bound)) == pytest.approx(1, abs=1e-9)

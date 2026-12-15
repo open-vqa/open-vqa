@@ -5,7 +5,7 @@ A unified, easy-to-use interface for running Variational Quantum Algorithms (VQA
 ## Features
 
 ✅ **Unified API** - Simple, intuitive interface for VQA algorithms  
-✅ **Two Backends** - the myQLM simulator (circuits built with Qiskit, including Qiskit versions of PennyLane templates) and PennyLane's `default.qubit`  
+✅ **Two Backends** - the myQLM simulator (circuits built with Qiskit or PennyLane) and PennyLane's `default.qubit`  
 ✅ **Pre-built Components** - Illustrative Hamiltonians, ansatze, and optimizers  
 ✅ **Automatic Optimization** - Seamless classical optimization  
 ✅ **Scientific Output** - Result tables that report only what was measured  
@@ -134,8 +134,7 @@ openvqa/
 │   ├── vqe.py            # VQE algorithm
 │   └── qaoa.py           # QAOA algorithm
 ├── interop/
-│   ├── pennylane.py         # pennylane_to_qlm: PennyLane circuits -> myQLM
-│   └── pennylane_to_qlm.py  # Qiskit versions of PennyLane templates (used by VQE)
+│   └── pennylane.py         # pennylane_to_qlm, pennylane_ansatz_to_qlm: PennyLane circuits -> myQLM
 ├── mathematical_tools/   # Adam optimizer
 ├── examples/             # Demo notebooks (one settings cell)
 └── tutorial/             # Tutorial notebooks
@@ -166,7 +165,8 @@ Variational Quantum Eigensolver for ground state energy computation.
 **Parameters:**
 - `hamiltonian` (str): "ising" (any number of qubits), or the illustrative models "H2" (2 qubits) and "LiH" (4 qubits); see below
 - `field` (float): Strength of the field in the "ising" model, any real number (default 1.0)
-- `ansatz` (str): "ryrz", "linear", "ry_chain", a Qiskit circuit ("RealAmplitudes", "EfficientSU2", "TwoLocal") or a PennyLane template name ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers")
+- `ansatz` (str): "ryrz", "linear", "ry_chain", a Qiskit circuit ("RealAmplitudes", "EfficientSU2", "TwoLocal") or a PennyLane template name ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers"), or your own PennyLane function (see [Your Own PennyLane Circuit](#your-own-pennylane-circuit))
+- `weights_shape` (tuple): Shape of the weights your own PennyLane function takes
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", "spsa" or "adam"
 - `max_iterations` (int): Maximum optimizer iterations
 - `n_layers` (int): Number of ansatz layers
@@ -256,10 +256,11 @@ minimum.
 | **linear** | Per layer RX on every qubit and a CNOT chain | LN | Shallow circuits |
 | **ry_chain** | X on the first N/2 qubits, then RY + CNOT per qubit | N | Illustrative only; it does not reach the H2-model minimum. Formerly named `uccsd`, but it is not a UCCSD ansatz |
 | **RealAmplitudes**, **EfficientSU2**, **TwoLocal** | Qiskit circuit library (`TwoLocal` uses RY + CX) | see Qiskit | myQLM path only |
-| **StronglyEntanglingLayers**, **BasicEntanglerLayers**, **RandomLayers** | PennyLane template names | 3LN, LN, 3LN | On myQLM these are hand-written Qiskit circuits in the same spirit, not the exact PennyLane circuits; with `backend="pennylane"` or `optimizer="adam"` the real PennyLane templates run |
+| **StronglyEntanglingLayers**, **BasicEntanglerLayers**, **RandomLayers** | PennyLane templates | 3LN, LN, 3LN | The real PennyLane circuits, on both backends |
+| **your own PennyLane function** | Any PennyLane gates and templates | `weights_shape` | Runs on both backends; see below |
 
 *Parameters:* L = layers, N = qubits. With `optimizer="adam"` or `backend="pennylane"`,
-only `ryrz` and the PennyLane templates are available.
+only `ryrz` and PennyLane circuits are available.
 
 ## Supported Optimizers
 
@@ -321,7 +322,8 @@ qlm_circuit = qiskit_to_qlm(feature_map.decompose(reps=10))
 
 Both give a myQLM circuit that runs on any myQLM QPU, for example
 `get_default_qpu().submit(qlm_circuit.to_job())`. The angles are fixed numbers
-(the data and weights you pass in).
+(the data and weights you pass in). To keep the weights trainable on myQLM, use
+`pennylane_ansatz_to_qlm(qfunc, weights_shape, wires)`; VQE does this for you (below).
 
 ## Advanced Usage
 
@@ -369,6 +371,25 @@ results = VQA_myQLM(n_qubits=2).run(MyAnsatzVQE(hamiltonian="H2"))
 
 This runs on the myQLM backend. `backend="pennylane"` and `optimizer="adam"` build
 their circuit in PennyLane, so they refuse a custom `build_ansatz()` rather than ignore it.
+
+### Your Own PennyLane Circuit
+
+Write the ansatz as a PennyLane function of the weights, with any gates or templates, and
+give its `weights_shape`. myQLM's optimizer tunes the weights as variables, and
+`backend="pennylane"` runs the very same circuit:
+
+```python
+import pennylane as qml
+
+def my_circuit(weights):
+    qml.StronglyEntanglingLayers(weights, wires=range(4))
+
+vqe = VQE(hamiltonian="ising", ansatz=my_circuit, weights_shape=(2, 4, 3), max_iterations=1000)
+result = VQA_myQLM(n_qubits=4).run(vqe)    # result.optimal_parameters: θ_0, θ_1, ...
+```
+
+A template that takes several arrays still gets one `weights` array: slice it inside your
+function. The [PennyLane tutorial](tutorial/pennylane_tutorial.ipynb) compares three circuits.
 
 ### Multiple Optimizers Comparison
 

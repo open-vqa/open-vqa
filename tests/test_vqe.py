@@ -2,6 +2,7 @@
 import warnings
 
 import numpy as np
+import pennylane as qml
 import pytest
 from qat.core import Observable, Term
 from qiskit import QuantumCircuit
@@ -9,7 +10,6 @@ from qiskit.circuit import Parameter
 from qiskit.quantum_info import SparsePauliOp, Statevector
 
 from openvqa import VQA_myQLM, VQE
-from openvqa.interop.pennylane_to_qlm import available_templates
 
 # Exact lowest energies of the two toy models, as stated in the README and tutorial
 H2_EXACT = -0.5
@@ -48,7 +48,7 @@ def test_tutorial_run_reaches_the_exact_energy():
 
 
 def test_tutorial_table_lists_every_ansatz():
-    every_ansatz = VQE.SUPPORTED_ANSATZ_INTERNAL + VQE.SUPPORTED_ANSATZ_QISKIT + tuple(available_templates())
+    every_ansatz = VQE.SUPPORTED_ANSATZ_INTERNAL + VQE.SUPPORTED_ANSATZ_QISKIT + VQE.SUPPORTED_ANSATZ_TEMPLATES
     assert set(TUTORIAL_TABLE) == set(every_ansatz)
 
 
@@ -226,3 +226,44 @@ def test_custom_ansatz_is_refused_on_the_pennylane_path(engine, optimizer):
 def test_data_encodings_are_not_vqe_options(removed):
     with pytest.raises(TypeError, match=removed):
         VQE(**{removed: "AngleEmbedding"})
+
+
+# --- Your own PennyLane circuit as the ansatz -------------------------------------------
+def two_design(weights):  # the user's own PennyLane function: initial layer, then 2 layers
+    qml.SimplifiedTwoDesign(weights[0, :2], weights[1:].reshape(2, 1, 2), wires=[0, 1])
+
+
+def energy_of_pennylane_angles(qfunc, shape, angles, hamiltonian="H2", n_qubits=2):
+    """Energy of the given angles in the circuit the myQLM path builds from a PennyLane function."""
+    from qat.qpus import get_default_qpu
+    from openvqa.interop.pennylane import pennylane_ansatz_to_qlm
+    circuit = pennylane_ansatz_to_qlm(qfunc, shape, range(n_qubits)).bind_variables(angles)
+    observable = VQE(hamiltonian=hamiltonian).build_hamiltonian(n_qubits)
+    return get_default_qpu().submit(circuit.to_job("OBS", observable=observable)).value
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+def test_own_pennylane_ansatz_runs_on_both_backends(backend):
+    r = VQA_myQLM(n_qubits=2, seed=42, backend=backend).run(
+        VQE(hamiltonian="H2", ansatz=two_design, weights_shape=(3, 2), max_iterations=300))
+    assert r.energy == pytest.approx(H2_EXACT, abs=0.01)
+    assert set(r.optimal_parameters) == {f"θ_{i}" for i in range(6)}
+    # Both backends run the same circuit: these angles give the same energy on myQLM
+    assert energy_of_pennylane_angles(two_design, (3, 2), r.optimal_parameters) == pytest.approx(r.energy, abs=1e-6)
+
+
+def test_named_template_is_the_real_pennylane_circuit_on_myqlm():
+    r = VQA_myQLM(n_qubits=2, seed=42, backend="pennylane").run(
+        VQE(hamiltonian="H2", ansatz="StronglyEntanglingLayers", max_iterations=300))
+    sel = lambda w: qml.StronglyEntanglingLayers(w, wires=[0, 1])
+    assert energy_of_pennylane_angles(sel, (2, 2, 3), r.optimal_parameters) == pytest.approx(r.energy, abs=1e-6)
+
+
+@pytest.mark.parametrize("settings, message", [
+    (dict(ansatz=two_design), "needs weights_shape"),
+    (dict(ansatz=two_design, weights_shape=(3, 0)), "needs weights_shape"),
+    (dict(ansatz="ryrz", weights_shape=(2, 2)), "own PennyLane ansatz only"),
+])
+def test_weights_shape_is_checked(settings, message):
+    with pytest.raises(ValueError, match=message):
+        VQE(**settings)

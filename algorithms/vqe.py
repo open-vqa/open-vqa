@@ -13,7 +13,6 @@ import numpy as np
 from qiskit import QuantumCircuit
 from qiskit.circuit import Parameter
 import pennylane as qml
-from pennylane import templates
 from scipy.optimize import minimize
 from scipy.sparse.linalg import eigsh
 from qat.core import Observable, Term
@@ -21,7 +20,7 @@ from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
                             ADAM_OPTIONS, START_OPTIONS, check_optimizer_options,
                             warn_unused_optimizer_options, spsa_step, measure_final_energy)
-from openvqa.interop.pennylane_to_qlm import template_to_qiskit, available_templates
+from openvqa.interop.pennylane import pennylane_ansatz_with_depth, weight_names
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 
 
@@ -35,7 +34,9 @@ class VQE:
         hamiltonian (str): "ising" (a chain of any number of qubits, 2 or more), or the
             illustrative models "H2" (2 qubits) and "LiH" (4 qubits); override
             build_hamiltonian() for other Hamiltonians
-        ansatz (str): Ansatz circuit type (e.g., "ryrz", "linear", "ry_chain", "RealAmplitudes")
+        ansatz (str or function): An ansatz name (e.g. "ryrz", "RealAmplitudes",
+            "StronglyEntanglingLayers"), or your own PennyLane function of the weights,
+            which then needs weights_shape. PennyLane circuits run on both backends
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", "spsa" or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 100)
         n_layers (int): Number of ansatz layers (default: 2)
@@ -45,6 +46,8 @@ class VQE:
             that a run does not use give a warning.
         field (float): Strength h of the field in the "ising" model, any real number
             (default: 1.0). Refused for the other models, which have no field
+        weights_shape (tuple): Shape of the weights your own PennyLane ansatz takes, e.g.
+            (2, 4, 3) for qml.StronglyEntanglingLayers with 2 layers on 4 qubits
     
     Example:
         >>> algorithm = VQE(
@@ -69,8 +72,11 @@ class VQE:
     SUPPORTED_OPTIMIZERS = ("cobyla", "nelder-mead", "bfgs", "spsa", "adam")
     SUPPORTED_ANSATZ_INTERNAL = ("ryrz", "linear", "ry_chain")
     SUPPORTED_ANSATZ_QISKIT = ("RealAmplitudes", "EfficientSU2", "TwoLocal")
-    # Ansatze the PennyLane path (backend="pennylane" or optimizer="adam") can build
-    SUPPORTED_ANSATZ_PENNYLANE = ("ryrz", "StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers")
+    # PennyLane templates, run as real PennyLane circuits on both backends
+    SUPPORTED_ANSATZ_TEMPLATES = ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers")
+    # Ansatze the PennyLane path (backend="pennylane" or optimizer="adam") can build, besides
+    # your own PennyLane function
+    SUPPORTED_ANSATZ_PENNYLANE = ("ryrz",) + SUPPORTED_ANSATZ_TEMPLATES
     
     def __init__(
         self,
@@ -81,9 +87,12 @@ class VQE:
         n_layers: int = 2,
         optimizer_options: dict = None,
         field: float = None,
+        weights_shape: tuple = None,
     ):
         self.hamiltonian_name = hamiltonian
-        self.ansatz_name = ansatz
+        # Your own PennyLane function, or None for an ansatz given by name
+        self.ansatz_function = ansatz if callable(ansatz) else None
+        self.ansatz_name = getattr(ansatz, "__name__", "custom ansatz") if callable(ansatz) else ansatz
         self.optimizer_name = optimizer.lower()
         self.max_iterations = max_iterations
         self.n_layers = n_layers
@@ -96,16 +105,32 @@ class VQE:
             )
         
         # Validate ansatz choice: an unknown name must not silently become another circuit
-        known_ansatz = self.SUPPORTED_ANSATZ_INTERNAL + self.SUPPORTED_ANSATZ_QISKIT + tuple(available_templates())
+        if self.ansatz_function is not None:
+            shape = (weights_shape,) if isinstance(weights_shape, int) else weights_shape
+            if not isinstance(shape, (tuple, list)) or not shape or not all(
+                isinstance(d, int) and not isinstance(d, bool) and d > 0 for d in shape
+            ):
+                raise ValueError(
+                    "Your own PennyLane ansatz needs weights_shape, the shape of the weights it takes, "
+                    f"e.g. (2, 4, 3); got {weights_shape!r}."
+                )
+            self.weights_shape = tuple(shape)
+        elif weights_shape is not None:
+            raise ValueError("weights_shape is for your own PennyLane ansatz only; named ansatze set their own.")
+        known_ansatz = self.SUPPORTED_ANSATZ_INTERNAL + self.SUPPORTED_ANSATZ_QISKIT + self.SUPPORTED_ANSATZ_TEMPLATES
         ansatz_key = ansatz.lower() if isinstance(ansatz, str) else None
         if ansatz_key == "uccsd":
             raise ValueError(
                 "Ansatz 'uccsd' was renamed to 'ry_chain': it is a simple illustrative circuit "
                 "(X gates, then RY and CNOT), not a real UCCSD ansatz."
             )
-        if ansatz_key not in [a.lower() for a in known_ansatz]:
-            raise ValueError(f"Ansatz {ansatz!r} not supported. Choose from: {list(known_ansatz)}")
-        if self.optimizer_name == "adam" and ansatz_key not in [a.lower() for a in self.SUPPORTED_ANSATZ_PENNYLANE]:
+        if self.ansatz_function is None and ansatz_key not in [a.lower() for a in known_ansatz]:
+            raise ValueError(
+                f"Ansatz {ansatz!r} not supported. Choose from: {list(known_ansatz)}, "
+                "or pass your own PennyLane function"
+            )
+        if (self.optimizer_name == "adam" and self.ansatz_function is None
+                and ansatz_key not in [a.lower() for a in self.SUPPORTED_ANSATZ_PENNYLANE]):
             raise ValueError(
                 f"optimizer='adam' currently runs on the PennyLane simulator, which supports "
                 f"ansatz in {list(self.SUPPORTED_ANSATZ_PENNYLANE)}; got {ansatz!r}."
@@ -280,15 +305,33 @@ class VQE:
             params = list(qc.parameters)
             self.n_params = len(params)
         else:
-            # PennyLane-style template name (validated in __init__), built as a Qiskit circuit
-            qc, _ = template_to_qiskit(self.ansatz_name, n_qubits, self.n_layers)
-            params = list(qc.parameters)
-            self.n_params = len(params)
+            raise ValueError(
+                f"Ansatz {self.ansatz_name!r} is a PennyLane circuit; see pennylane_ansatz(). "
+                "build_ansatz() builds Qiskit circuits only."
+            )
         
         if self.n_params == 0:
             raise ValueError(f"Ansatz {self.ansatz_name!r} produced a circuit with no trainable parameters.")
         
         return qc, params
+    
+    def pennylane_ansatz(self, n_qubits: int):
+        """The ansatz as a PennyLane function of the weights, and the weights' shape.
+        
+        Returns None for ansatze built in Qiskit (build_ansatz). The same PennyLane
+        circuit runs on myQLM (with trainable variables) and on PennyLane.
+        """
+        if self.ansatz_function is not None:
+            return self.ansatz_function, self.weights_shape
+        wires = list(range(n_qubits))
+        key = self.ansatz_name.lower()
+        if key == "stronglyentanglinglayers":
+            return (lambda w: qml.StronglyEntanglingLayers(w, wires=wires)), (self.n_layers, n_qubits, 3)
+        if key == "basicentanglerlayers":
+            return (lambda w: qml.BasicEntanglerLayers(w, wires=wires)), (self.n_layers, n_qubits)
+        if key == "randomlayers":
+            return (lambda w: qml.RandomLayers(w, wires=wires)), (self.n_layers, 3 * n_qubits)
+        return None
     
     def build_hamiltonian(self, n_qubits: int) -> Observable:
         """Build the target Hamiltonian."""
@@ -343,13 +386,18 @@ class VQE:
         
         if engine.verbose:
             print(f"Building {self.ansatz_name} ansatz ({self.n_layers} layers)...")
-        ansatz_circ, ansatz_params = self.build_ansatz(engine.n_qubits)
-        
-        # Convert to QLM. Decompose fully: a single decompose() turns RY into
-        # Qiskit's R gate, which qiskit_to_qlm converts incorrectly.
-        ansatz_circ = ansatz_circ.decompose(reps=10)
-        results.circuit_depth = ansatz_circ.depth()  # depth of the circuit actually executed
-        qlm_circuit = qiskit_to_qlm(ansatz_circ)
+        pennylane_circuit = self.pennylane_ansatz(engine.n_qubits)
+        if pennylane_circuit is not None:
+            # A PennyLane circuit, with its weights as myQLM variables
+            qfunc, shape = pennylane_circuit
+            qlm_circuit, results.circuit_depth = pennylane_ansatz_with_depth(qfunc, shape, range(engine.n_qubits))
+        else:
+            ansatz_circ, ansatz_params = self.build_ansatz(engine.n_qubits)
+            # Convert to QLM. Decompose fully: a single decompose() turns RY into
+            # Qiskit's R gate, which qiskit_to_qlm converts incorrectly.
+            ansatz_circ = ansatz_circ.decompose(reps=10)
+            results.circuit_depth = ansatz_circ.depth()  # depth of the circuit actually executed
+            qlm_circuit = qiskit_to_qlm(ansatz_circ)
         
         # Create optimization job
         # nbshots=0 => exact expectation (deterministic simulator)
@@ -425,30 +473,21 @@ class VQE:
                 "the requested problem was not executed."
             ) from exc
         
-        # Only ansatze in SUPPORTED_ANSATZ_PENNYLANE can be built here; anything
-        # else raises instead of silently running a different circuit.
-        ansatz_key = self.ansatz_name.lower() if isinstance(self.ansatz_name, str) else None
-        weight_shapes = {
-            'ryrz': (self.n_layers, 2 * n_qubits),
-            'stronglyentanglinglayers': (self.n_layers, n_qubits, 3),
-            'basicentanglerlayers': (self.n_layers, n_qubits),
-            'randomlayers': (self.n_layers, 3 * n_qubits),
-        }
-        if ansatz_key not in weight_shapes:
+        # Only ryrz and PennyLane circuits can be built here; anything else raises
+        # instead of silently running a different circuit.
+        pennylane_circuit = self.pennylane_ansatz(n_qubits)
+        ansatz_key = "pennylane" if pennylane_circuit is not None else self.ansatz_name.lower()
+        if ansatz_key not in ("pennylane", "ryrz"):
             raise ValueError(
                 f"Ansatz {self.ansatz_name!r} is not available on the PennyLane path "
                 f"(backend='pennylane' or optimizer='adam'). Choose from: {list(self.SUPPORTED_ANSATZ_PENNYLANE)}"
             )
-        weight_shape = weight_shapes[ansatz_key]
+        weight_shape = pennylane_circuit[1] if pennylane_circuit else (self.n_layers, 2 * n_qubits)
 
         def ansatz_fn(params):
             weights = np.reshape(params, weight_shape)
-            if ansatz_key == 'stronglyentanglinglayers':
-                templates.StronglyEntanglingLayers(weights, wires=list(range(n_qubits)))
-            elif ansatz_key == 'basicentanglerlayers':
-                templates.BasicEntanglerLayers(weights, wires=list(range(n_qubits)))
-            elif ansatz_key == 'randomlayers':
-                templates.RandomLayers(weights, wires=list(range(n_qubits)))
+            if pennylane_circuit is not None:
+                pennylane_circuit[0](weights)
             else:
                 # Same circuit as _build_ansatz_ryrz: Hadamards, then RY, RZ and a CNOT ring per layer
                 for q in range(n_qubits):
@@ -464,12 +503,12 @@ class VQE:
 
         n_params = int(np.prod(weight_shape))
         # Names for results.optimal_parameters, in the order of the flattened weights.
-        # ryrz uses the same names as its circuit on the myQLM path.
+        # They are the same names as on the myQLM path.
         if ansatz_key == 'ryrz':
             param_names = [f"θ_q{q}_L{layer}_{gate}" for layer in range(self.n_layers)
                            for gate in ("RY", "RZ") for q in range(n_qubits)]
         else:
-            param_names = [f"p_{i}" for i in range(n_params)]
+            param_names = weight_names(weight_shape)
 
         dev = qml.device('default.qubit', wires=n_qubits)
 

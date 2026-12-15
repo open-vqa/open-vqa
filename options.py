@@ -11,7 +11,6 @@ from typing import Any, Dict
 
 from openvqa.algorithms.vqe import VQE
 from openvqa.algorithms.qaoa import QAOA
-from openvqa.interop.pennylane_to_qlm import available_templates
 
 
 AVAILABLE_OPTIONS: Dict[str, Any] = {
@@ -20,7 +19,7 @@ AVAILABLE_OPTIONS: Dict[str, Any] = {
         "ansatz": {
             "internal": list(VQE.SUPPORTED_ANSATZ_INTERNAL),
             "qiskit_templates": list(VQE.SUPPORTED_ANSATZ_QISKIT),
-            "pennylane_templates_via_qlm": list(available_templates()),
+            "pennylane_templates": list(VQE.SUPPORTED_ANSATZ_TEMPLATES),
         },
     },
     "qaoa": {
