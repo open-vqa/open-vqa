@@ -138,7 +138,8 @@ openvqa/
 │   ├── qaoa.py           # QAOA algorithm
 │   └── pennylane_run.py  # The PennyLane run that VQE and QAOA share
 ├── interop/
-│   └── pennylane.py         # pennylane_to_qlm, pennylane_ansatz_to_qlm: PennyLane circuits -> myQLM
+│   ├── pennylane.py         # pennylane_to_qlm, pennylane_ansatz_to_qlm: PennyLane circuits -> myQLM
+│   └── hamiltonians.py      # to_observable: PennyLane and Qiskit Hamiltonians -> myQLM
 ├── mathematical_tools/   # Adam optimizer
 ├── examples/             # Demo notebooks (one settings cell)
 └── tutorial/             # Tutorial notebooks
@@ -167,7 +168,7 @@ Main execution engine for managing quantum simulations and optimization.
 Variational Quantum Eigensolver for ground state energy computation.
 
 **Parameters:**
-- `hamiltonian` (str): "ising" (any number of qubits), or the illustrative models "H2" (2 qubits) and "LiH" (4 qubits); see below
+- `hamiltonian`: "ising" (any number of qubits), the illustrative models "H2" (2 qubits) and "LiH" (4 qubits), or your own from myQLM, PennyLane or Qiskit (see [Custom Hamiltonian](#custom-hamiltonian))
 - `field` (float): Strength of the field in the "ising" model, any real number (default 1.0)
 - `ansatz` (str): "ryrz", "linear", "ry_chain", a Qiskit circuit ("RealAmplitudes", "EfficientSU2", "TwoLocal") or a PennyLane template name ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers"), or your own PennyLane function (see [Your Own PennyLane Circuit](#your-own-pennylane-circuit))
 - `weights_shape` (tuple): Shape of the weights your own PennyLane function takes
@@ -190,7 +191,10 @@ Quantum Approximate Optimization Algorithm for combinatorial problems.
 
 **Parameters:**
 - `problem` (str): "maxcut" (currently the only problem)
-- `graph_size` (int): Number of nodes (= qubits); the engine must use the same `n_qubits`
+- `graph` (networkx graph): The graph to split, with nodes 0, 1, 2, ... and an optional `weight`
+  on each edge (default: a random weighted graph where every pair is connected)
+- `graph_size` (int): Number of nodes (= qubits) of the random graph (default: 4). The engine
+  must use the same `n_qubits`
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", "spsa" or "adam"
 - `max_iterations` (int): Maximum optimizer iterations (default: 1000, or 100 for Adam and
   SPSA, which always run every iteration)
@@ -199,14 +203,21 @@ Quantum Approximate Optimization Algorithm for combinatorial problems.
 - `p` (int): QAOA depth: the number of layers, each a problem layer built from the graph
   and a mixer layer
 
-Assign `algorithm.graph` (a networkx graph with nodes `0..graph_size-1`) before
-running to use a fixed graph; otherwise a random weighted complete graph is
-generated. Join repeated edges into one: a `nx.MultiGraph` is refused.
-`results.energy` is minus the expected cut value.
+```python
+import networkx as nx
+
+graph = nx.cycle_graph(5)
+results = VQA_myQLM(n_qubits=5, backend="pennylane", seed=1).run(QAOA(graph=graph, p=2))
+print(results.best_split, results.best_cut)   # the group (0 or 1) of each node, and the cut
+```
+
+`results.energy` is minus the expected (average) cut. `results.best_split` is the best split
+among 1000 measurements of the final circuit. On a small graph random guesses find it too, so
+judge QAOA by its expected cut. Join repeated edges into one: a `nx.MultiGraph` is refused.
 
 QAOA always runs its own circuit, built from the graph. To try a general-purpose circuit
-such as `RealAmplitudes` on a MaxCut problem, use VQE with `algorithm.build_observable()`
-as a [custom Hamiltonian](#custom-hamiltonian).
+such as `RealAmplitudes` on a MaxCut problem, use
+`VQE(hamiltonian=QAOA(graph=graph).build_observable(), ansatz="RealAmplitudes")`.
 
 **Methods:**
 - `build_circuit()` → (QuantumCircuit, params)
@@ -232,6 +243,8 @@ Stores and formats optimization results.
   and BFGS on PennyLane are computed separately and not counted
 - `start_energies` (list): Energy reached from each random start; all the other results
   except `wall_time` belong to the best one
+- `best_split` (list) and `best_cut` (float): MaxCut only: the group (0 or 1) of each node in the
+  best split measured, and its cut
 - `convergence` (bool or None): The optimizer's own success flag (None for Adam, which runs a fixed number of steps).
   It is not in the table: `True` means that the optimizer stopped by itself, not that the energy is right
 - `shots` (int): Shots used (0 = exact expectation values)
@@ -265,7 +278,8 @@ their energies are in model units, not Hartree. Compare VQE results with the
 exact minimum above. LiH is harder: VQE often stops above its minimum, in a local
 minimum.
 
-*Extensible*: Add custom Hamiltonians by extending the VQE class.
+For a real molecule, see [Real Molecules](#real-molecules); for any other problem, see
+[Custom Hamiltonian](#custom-hamiltonian).
 
 ## Supported Ansatze
 
@@ -348,24 +362,57 @@ Both give a myQLM circuit that runs on any myQLM QPU, for example
 
 ### Custom Hamiltonian
 
+Pass your own Hamiltonian to VQE. It can be a myQLM `Observable`, a PennyLane Hamiltonian or
+a Qiskit `SparsePauliOp`, and runs on both backends:
+
 ```python
 from qat.core import Observable, Term
 
-class CustomVQE(VQE):
-    def build_hamiltonian(self, n_qubits):
-        # Define custom Pauli terms
-        terms = [
-            Term(0.5, [], []),  # Identity term
-            Term(0.25, ["Z"], [0]),
-            Term(0.25, ["X", "X"], [0, 1]),
-        ]
-        return Observable(n_qubits, pauli_terms=terms)
+hamiltonian = Observable(2, pauli_terms=[
+    Term(0.25, "Z", [0]),
+    Term(0.25, "XX", [0, 1]),
+], constant_coeff=0.5)
 
-# Use it
-engine = VQA_myQLM(n_qubits=2)
-algorithm = CustomVQE(ansatz="ryrz")
-results = engine.run(algorithm)
+vqe = VQE(hamiltonian=hamiltonian)
+results = VQA_myQLM(n_qubits=2, seed=42).run(vqe)
+print(results.energy, "exact:", vqe.exact_energy(2))
 ```
+
+If it depends on the number of qubits, write `build_hamiltonian(self, n_qubits)` in a class
+based on `VQE` instead.
+
+### Real Molecules
+
+PennyLane builds the Hamiltonian of a small molecule from its atoms and their positions. Here
+is hydrogen, H2, with 4 qubits. Energies are in Hartree:
+
+```python
+import numpy as np
+import pennylane as qml
+
+molecule = qml.qchem.Molecule(["H", "H"], np.array([[0, 0, 0], [0, 0, 0.74]]), unit="angstrom")
+hamiltonian, n_qubits = qml.qchem.molecular_hamiltonian(molecule)
+
+n_electrons = 2
+start = qml.qchem.hf_state(n_electrons, n_qubits)
+singles, doubles = qml.qchem.excitations(n_electrons, n_qubits)
+
+def circuit(w):  # moves one or two electrons at a time
+    qml.AllSinglesDoubles(w, wires=range(n_qubits), hf_state=start, singles=singles, doubles=doubles)
+
+vqe = VQE(hamiltonian=hamiltonian, ansatz=circuit, optimizer="bfgs",
+          weights_shape=(len(singles) + len(doubles),))
+results = VQA_myQLM(n_qubits=n_qubits, backend="pennylane", seed=1).run(vqe)
+print(results.energy)   # -1.137284, the exact energy in this basis (STO-3G)
+```
+
+- **Other molecules:** change the atoms, positions and `n_electrons`. LiH needs 12 qubits, water 14.
+- **Fewer qubits:** `molecular_hamiltonian(molecule, active_electrons=2, active_orbitals=3)` keeps
+  only the most important electrons (then `n_electrons = 2`). LiH then needs 6 qubits.
+- **Limits:** without extra packages, PennyLane covers the elements from H to Ne and an even
+  number of electrons.
+- `exact_energy()` looks at every number of electrons, so for an ion such as HeH+ it can give
+  the energy of another charge.
 
 ### Custom Ansatz
 
@@ -546,7 +593,7 @@ jupyter notebook examples/qaoa_demo.ipynb
 
 To extend OpenVQA:
 
-1. **Add new Hamiltonian**: Extend `VQE.build_hamiltonian()`
+1. **Add new Hamiltonian**: Pass it to `VQE(hamiltonian=...)`, or extend `VQE.build_hamiltonian()`
 2. **Add new Ansatz**: Extend `VQE.build_ansatz()`
 3. **Add new Algorithm**: Create new class inheriting from algorithm template
 4. **Add new Backend**: Extend `VQA_myQLM` with backend support

@@ -135,6 +135,42 @@ def test_graph_must_have_graph_size_nodes():
         VQA_myQLM(n_qubits=4).run(algorithm)
 
 
+def test_graph_option_sets_the_graph_and_its_size():
+    g = graph(WEIGHTED_TRIANGLE)
+    algorithm = QAOA(graph=g)
+    assert algorithm.graph is g and algorithm.graph_size == 3
+    by_option = VQA_myQLM(n_qubits=3, backend="pennylane", seed=0).run(QAOA(graph=g, max_iterations=50))
+    by_attribute, _ = run(g, engine={"backend": "pennylane"}, max_iterations=50)
+    assert by_option.energy == by_attribute.energy
+    assert QAOA().graph_size == 4  # as before, without a graph
+
+
+@pytest.mark.parametrize("settings, message", [
+    ({"graph": graph(TRIANGLE), "graph_size": 4}, "graph_size=4"),
+    ({"graph": nx.path_graph(["a", "b"])}, "labelled"),
+    ({"graph": nx.MultiGraph([(0, 1), (0, 1)])}, "simple graph"),
+    ({"graph": TRIANGLE}, "networkx"),
+])
+def test_wrong_graph_is_refused_when_created(settings, message):
+    with pytest.raises(ValueError, match=message):
+        QAOA(**settings)
+
+
+@pytest.mark.parametrize("engine, optimizer", [({}, "cobyla"), ({"backend": "pennylane"}, "bfgs"), ({}, "adam")],
+                         ids=["myQLM", "PennyLane", "Adam"])
+def test_best_split_reaches_the_maximum_cut(engine, optimizer):
+    g = graph([(0, 1, 1.0), (1, 2, 2.0), (2, 3, 1.5), (0, 2, 0.5)])
+    result, _ = run(g, engine=engine, optimizer=optimizer, max_iterations=60)
+    assert result.best_cut == pytest.approx(cut_value(g, result.best_split)) == pytest.approx(max_cut(g))
+    assert f"Best Split Found             : {result.best_split}" in repr(result)
+
+
+def test_best_split_lists_node_0_first(monkeypatch):
+    monkeypatch.setattr(Statevector, "sample_counts", lambda self, shots: {"001": shots})  # Qiskit writes qubit 0 last
+    result, _ = run(graph([(0, 1, 1.0), (1, 2, 5.0)]), engine={"backend": "pennylane"}, max_iterations=20)
+    assert result.best_split == [1, 0, 0] and result.best_cut == 1.0
+
+
 def test_graph_with_repeated_edges_is_refused():
     algorithm = QAOA(graph_size=2)
     algorithm.graph = nx.MultiGraph([(0, 1, {"weight": 2.0}), (0, 1, {"weight": 3.0})])

@@ -44,8 +44,9 @@ Each line of the results table is explained under [VQAResults](README.md#vqaresu
 - **Measurement noise:** `VQA_myQLM(..., shots=1000)` estimates each energy from samples,
   like real hardware. `results.energy_error` says how uncertain the final energy is.
 - **Another simulator:** `VQA_myQLM(..., backend="pennylane")` runs on PennyLane.
-- **Your own problem or circuit:** [Custom Hamiltonian](README.md#custom-hamiltonian) and
-  [Custom Ansatz](README.md#custom-ansatz).
+- **Your own problem or circuit:** [Custom Hamiltonian](README.md#custom-hamiltonian),
+  [Real Molecules](README.md#real-molecules) and [Custom Ansatz](README.md#custom-ansatz).
+- **Your own graph:** `QAOA(graph=my_graph)`; `results.best_split` is the best split it measured.
 - **PennyLane or Qiskit circuits on myQLM:**
   [Running PennyLane and Qiskit Circuits on myQLM](README.md#running-pennylane-and-qiskit-circuits-on-myqlm).
 

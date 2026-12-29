@@ -8,6 +8,7 @@ Solves combinatorial optimization problems using parameterized quantum circuits.
 import numpy as np
 from qiskit import QuantumCircuit
 from qiskit.circuit import Parameter
+from qiskit.quantum_info import Statevector
 import networkx as nx
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
@@ -27,7 +28,7 @@ class QAOA:
     Parameters:
         problem (str): Problem type; "maxcut" is currently the only one
         graph_size (int): Number of graph nodes, which is the number of qubits;
-            the engine needs the same n_qubits
+            the engine needs the same n_qubits (default: the size of graph, or 4)
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", "spsa" or "adam" (default: "cobyla")
         max_iterations (int): Maximum optimization iterations (default: 1000, or 100 for
             "adam" and "spsa", which always run every iteration)
@@ -39,6 +40,8 @@ class QAOA:
             that a run does not use give a warning.
         n_starts (int): Number of random starting points to try (default: 1). The lowest
             energy is kept, which helps when the optimizer gets stuck
+        graph (nx.Graph): The graph to split, with nodes 0, 1, 2, ... and an optional
+            "weight" on each edge (default: a random weighted graph)
     
     Example:
         >>> algorithm = QAOA(
@@ -52,9 +55,8 @@ class QAOA:
         
     MaxCut convention:
         The minimised observable is H = -C, where C is the cut value, so
-        ``results.energy`` is minus the expected cut. Assign ``algorithm.graph``
-        (nodes labelled 0..graph_size-1) before running to use a fixed graph;
-        otherwise a random weighted complete graph is generated.
+        ``results.energy`` is minus the expected cut. ``results.best_split`` is the best
+        split among 1000 measurements of the final circuit, and ``results.best_cut`` its cut.
         
     Supported Optimizers:
         - "cobyla": Constrained Optimization BY Linear Approximation (default)
@@ -71,13 +73,18 @@ class QAOA:
     def __init__(
         self,
         problem: str = "maxcut",
-        graph_size: int = 4,
+        graph_size: int = None,
         optimizer: str = "cobyla",
         max_iterations: int = None,
         p: int = 1,
         optimizer_options: dict = None,
         n_starts: int = 1,
+        graph: nx.Graph = None,
     ):
+        if graph is not None and not isinstance(graph, nx.Graph):
+            raise ValueError(f"graph must be a networkx graph such as nx.Graph(), got {type(graph).__name__}.")
+        if graph_size is None:
+            graph_size = 4 if graph is None else len(graph)
         self.problem = problem
         self.graph_size = graph_size
         self.optimizer_name = optimizer.lower()
@@ -102,7 +109,9 @@ class QAOA:
         check_n_starts(n_starts, self.optimizer_options)
         self.n_starts = n_starts
         
-        self.graph = None
+        self.graph = graph  # None: a random graph is made at the first run
+        if graph is not None:
+            self._get_graph()  # a problem with the graph is reported now, not at run()
         self.n_params = None  # Will be set when building circuit
     
     def _create_maxcut_graph(self, n_nodes: int) -> nx.Graph:
@@ -215,6 +224,21 @@ class QAOA:
             return self._build_maxcut_observable(self._get_graph())
         else:
             raise ValueError(f"Unsupported problem: {self.problem}")
+    
+    def add_best_split(self, results) -> None:
+        """Measure the final circuit 1000 times and keep the split with the largest cut.
+        
+        Not for a problem or a circuit of your own: the splits may mean something else there.
+        """
+        if type(self).build_circuit is not QAOA.build_circuit or type(self).build_observable is not QAOA.build_observable:
+            return
+        circuit, angles = self.build_circuit()
+        state = Statevector(circuit.assign_parameters({a: results.optimal_parameters[a.name] for a in angles}))
+        state.seed(0)  # its own seed, so that the next run's random angles do not change
+        splits = [[int(group) for group in reversed(bits)] for bits in state.sample_counts(1000)]  # node 0 first
+        cut = lambda split: sum(d.get("weight", 1.0) for u, v, d in self.graph.edges(data=True) if split[u] != split[v])
+        results.best_split = max(splits, key=cut)
+        results.best_cut = float(cut(results.best_split))
     
     def execute(self, engine, qpu) -> VQAResults:
         """Execute QAOA algorithm."""

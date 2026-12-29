@@ -20,6 +20,7 @@ from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylan
                             ADAM_OPTIONS, START_OPTIONS, check_n_starts,
                             check_optimizer_options, choose_max_iterations, measure_final_energy,
                             spsa_step, warn_unused_optimizer_options)
+from openvqa.interop.hamiltonians import is_hamiltonian, to_observable
 from openvqa.interop.pennylane import pennylane_ansatz_with_depth, weight_names
 from openvqa.algorithms.pennylane_run import optimize_on_pennylane
 
@@ -31,9 +32,9 @@ class VQE:
     Computes the ground state energy of a Hamiltonian using a variational ansatz.
     
     Parameters:
-        hamiltonian (str): "ising" (a chain of any number of qubits, 2 or more), or the
-            illustrative models "H2" (2 qubits) and "LiH" (4 qubits); override
-            build_hamiltonian() for other Hamiltonians
+        hamiltonian (str or Hamiltonian): "ising" (a chain of any number of qubits, 2 or
+            more), the illustrative models "H2" (2 qubits) and "LiH" (4 qubits), or your
+            own: a myQLM Observable, a PennyLane Hamiltonian or a Qiskit SparsePauliOp
         ansatz (str or function): An ansatz name (e.g. "ryrz", "RealAmplitudes",
             "StronglyEntanglingLayers"), or your own PennyLane function of the weights,
             which then needs weights_shape. PennyLane circuits run on both backends
@@ -83,7 +84,7 @@ class VQE:
     
     def __init__(
         self,
-        hamiltonian: str = "H2",
+        hamiltonian="H2",
         ansatz: str = "ryrz",
         optimizer: str = "cobyla",
         max_iterations: int = None,
@@ -93,7 +94,14 @@ class VQE:
         weights_shape: tuple = None,
         n_starts: int = 1,
     ):
-        self.hamiltonian_name = hamiltonian
+        # Your own Hamiltonian (myQLM, PennyLane or Qiskit), or None for a model given by name
+        self.own_hamiltonian = None if isinstance(hamiltonian, str) else hamiltonian
+        if not isinstance(hamiltonian, str) and not is_hamiltonian(hamiltonian):
+            raise ValueError(
+                "hamiltonian must be 'H2', 'LiH', 'ising', or a myQLM Observable, a PennyLane "
+                f"Hamiltonian or a Qiskit SparsePauliOp; got {type(hamiltonian).__name__}."
+            )
+        self.hamiltonian_name = hamiltonian if self.own_hamiltonian is None else "your own"
         # Your own PennyLane function, or None for an ansatz given by name
         self.ansatz_function = ansatz if callable(ansatz) else None
         self.ansatz_name = getattr(ansatz, "__name__", "custom ansatz") if callable(ansatz) else ansatz
@@ -144,8 +152,8 @@ class VQE:
         self.n_starts = n_starts
         
         if field is not None:
-            if str(hamiltonian).lower() != "ising":
-                raise ValueError(f"field applies to hamiltonian='ising' only, not to {hamiltonian!r}.")
+            if self.hamiltonian_name.lower() != "ising":
+                raise ValueError(f"field applies to hamiltonian='ising' only, not to {self.hamiltonian_name!r}.")
             if isinstance(field, bool) or not isinstance(field, numbers.Real) or not math.isfinite(field):
                 raise ValueError(f"field must be a finite real number, got {field!r}.")
         self.field = 1.0 if field is None else float(field)
@@ -341,6 +349,8 @@ class VQE:
     
     def build_hamiltonian(self, n_qubits: int) -> Observable:
         """Build the target Hamiltonian."""
+        if self.own_hamiltonian is not None:
+            return to_observable(self.own_hamiltonian, n_qubits)
         if self.hamiltonian_name.lower() == "h2":
             if n_qubits != 2:
                 raise ValueError(
@@ -364,7 +374,8 @@ class VQE:
         """Exact lowest energy of this Hamiltonian, to compare a VQE result with.
         
         Computed classically from the full matrix, whose size doubles with each qubit,
-        so it is limited to 14 qubits.
+        so it is limited to 14 qubits. For a molecule it is the lowest over every number
+        of electrons, so for an ion it can belong to another charge.
         """
         if n_qubits > 14:
             raise ValueError(f"exact_energy() is limited to 14 qubits; got n_qubits={n_qubits}.")

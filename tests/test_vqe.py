@@ -251,6 +251,66 @@ def test_wrong_field_is_refused(settings, message):
         VQE(**settings)
 
 
+# 0.5 + 0.7 Z0 X2 - 0.4 Y1 + 0.3 X0, written in each library; it changes if qubits are swapped
+SAME_HAMILTONIAN = {
+    "myQLM": Observable(3, pauli_terms=[Term(0.7, "ZX", [0, 2]), Term(-0.4, "Y", [1]), Term(0.3, "X", [0])],
+                        constant_coeff=0.5),
+    "PennyLane": 0.5 * qml.Identity(0) + 0.7 * qml.Z(0) @ qml.X(2) - 0.4 * qml.Y(1) + 0.3 * qml.X(0),
+    "Qiskit": SparsePauliOp.from_list([("III", 0.5), ("XIZ", 0.7), ("IYI", -0.4), ("IIX", 0.3)]),
+}
+
+
+@pytest.mark.parametrize("library", SAME_HAMILTONIAN)
+def test_own_hamiltonian_is_the_same_from_every_library(library):
+    expected = qml.matrix(SAME_HAMILTONIAN["PennyLane"], wire_order=[0, 1, 2])
+    observable = VQE(hamiltonian=SAME_HAMILTONIAN[library]).build_hamiltonian(3)
+    assert np.allclose(observable.to_matrix(sparse=False), expected)
+
+
+@pytest.mark.parametrize("library, backend", [("myQLM", "pennylane"), ("PennyLane", "qat.simulators.qubit"),
+                                              ("Qiskit", "pennylane")])
+def test_vqe_solves_your_own_hamiltonian(library, backend):
+    vqe = VQE(hamiltonian=SAME_HAMILTONIAN[library], ansatz="StronglyEntanglingLayers", optimizer="bfgs")
+    result = VQA_myQLM(n_qubits=3, backend=backend, seed=1).run(vqe)
+    assert result.energy == pytest.approx(vqe.exact_energy(3), abs=1e-4)
+    assert vqe.exact_energy(3) == pytest.approx(0.5 - 0.4 - np.hypot(0.7, 0.3))
+
+
+@pytest.mark.parametrize("hamiltonian, n_qubits, message", [
+    (SAME_HAMILTONIAN["myQLM"], 2, "Set n_qubits"),
+    (SAME_HAMILTONIAN["PennyLane"], 2, "Set n_qubits"),
+    (SAME_HAMILTONIAN["Qiskit"], 2, "Set n_qubits"),
+    (qml.Z("a"), 1, "Set n_qubits"),
+    (SparsePauliOp(["XY"], [1j]), 2, "real coefficients"),
+    (qml.Hermitian(np.eye(2), 0), 1, "Pauli"),
+])
+def test_own_hamiltonian_that_does_not_fit_is_refused(hamiltonian, n_qubits, message):
+    with pytest.raises(ValueError, match=message):
+        VQA_myQLM(n_qubits=n_qubits).run(VQE(hamiltonian=hamiltonian))
+
+
+@pytest.mark.parametrize("wrong", [None, 3.0, [("ZZ", 1.0)], np.eye(4)])
+def test_wrong_type_of_hamiltonian_is_refused_when_created(wrong):
+    with pytest.raises(ValueError, match="hamiltonian must be"):
+        VQE(hamiltonian=wrong)
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+def test_h2_molecule_as_in_the_readme(backend):
+    molecule = qml.qchem.Molecule(["H", "H"], np.array([[0, 0, 0], [0, 0, 0.74]]), unit="angstrom")
+    hamiltonian, n_qubits = qml.qchem.molecular_hamiltonian(molecule)
+    start = qml.qchem.hf_state(2, n_qubits)
+    singles, doubles = qml.qchem.excitations(2, n_qubits)
+
+    def circuit(w):
+        qml.AllSinglesDoubles(w, wires=range(n_qubits), hf_state=start, singles=singles, doubles=doubles)
+
+    vqe = VQE(hamiltonian=hamiltonian, ansatz=circuit, weights_shape=(len(singles) + len(doubles),), optimizer="bfgs")
+    result = VQA_myQLM(n_qubits=n_qubits, backend=backend, seed=1).run(vqe)
+    assert result.energy == pytest.approx(-1.137284, abs=2e-6)  # Hartree, in the STO-3G basis
+    assert result.energy == pytest.approx(vqe.exact_energy(n_qubits), abs=1e-6)
+
+
 def test_unknown_hamiltonian_is_refused():
     with pytest.raises(ValueError, match="Unknown Hamiltonian"):
         VQA_myQLM(n_qubits=2).run(VQE(hamiltonian="He"))

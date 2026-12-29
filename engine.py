@@ -38,6 +38,8 @@ class VQAResults:
         self.optimizer_name: str = None
         self.intermediate_energies: list = []
         self.start_energies: list = []
+        self.best_split: Optional[list] = None  # QAOA's MaxCut only: the group (0 or 1) of each node
+        self.best_cut: Optional[float] = None
         self.success: bool = False
         self.error: str = None
     
@@ -68,6 +70,7 @@ class VQAResults:
             f"Error                        : {self.error}" if self.error else "",
             f"Objective Value (energy)     : {energy}" if energy else "",
             f"Optimal Parameters           : {self.optimal_parameters}",
+            f"Best Split Found             : {self.best_split} (cut {self.best_cut:g})" if self.best_split else "",
             f"Number of Qubits             : {self.n_qubits}",
             f"Circuit Depth                : {shown(self.circuit_depth, 'Not measured')}",
             f"Optimizer                    : {self.optimizer_name}",
@@ -333,6 +336,8 @@ class VQA_myQLM:
             self._extra_start = False
             results = min(starts, key=lambda r: r.energy)
             results.start_energies = [r.energy for r in starts]
+            if hasattr(algorithm, "add_best_split"):
+                algorithm.add_best_split(results)
             # results.backend and results.shots are set by the execution path
             # that actually ran (e.g. optimizer="adam" runs on PennyLane)
             results.wall_time = time.time() - start_time
