@@ -18,9 +18,9 @@ from scipy.sparse.linalg import eigsh
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
-                            ADAM_OPTIONS, START_OPTIONS, check_max_iterations,
-                            check_optimizer_options, warn_unused_optimizer_options, spsa_step,
-                            measure_final_energy)
+                            ADAM_OPTIONS, START_OPTIONS, check_n_starts,
+                            check_optimizer_options, choose_max_iterations, measure_final_energy,
+                            spsa_step, warn_unused_optimizer_options)
 from openvqa.interop.pennylane import pennylane_ansatz_with_depth, weight_names
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 
@@ -39,7 +39,8 @@ class VQE:
             "StronglyEntanglingLayers"), or your own PennyLane function of the weights,
             which then needs weights_shape. PennyLane circuits run on both backends
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", "spsa" or "adam" (default: "cobyla")
-        max_iterations (int): Maximum optimization iterations (default: 100)
+        max_iterations (int): Maximum optimization iterations (default: 1000, or 100 for
+            "adam" and "spsa", which always run every iteration)
         n_layers (int): Number of ansatz layers (default: 2)
         optimizer_options (dict): Adam's settings (learning_rate, beta1, beta2, epsilon,
             finite_diff_eps) and, on the PennyLane path, initial_point or init_scale;
@@ -49,6 +50,8 @@ class VQE:
             (default: 1.0). Refused for the other models, which have no field
         weights_shape (tuple): Shape of the weights your own PennyLane ansatz takes, e.g.
             (2, 4, 3) for qml.StronglyEntanglingLayers with 2 layers on 4 qubits
+        n_starts (int): Number of random starting points to try (default: 1). The lowest
+            energy is kept, which helps when the optimizer gets stuck
     
     Example:
         >>> algorithm = VQE(
@@ -84,18 +87,18 @@ class VQE:
         hamiltonian: str = "H2",
         ansatz: str = "ryrz",
         optimizer: str = "cobyla",
-        max_iterations: int = 100,
+        max_iterations: int = None,
         n_layers: int = 2,
         optimizer_options: dict = None,
         field: float = None,
         weights_shape: tuple = None,
+        n_starts: int = 1,
     ):
         self.hamiltonian_name = hamiltonian
         # Your own PennyLane function, or None for an ansatz given by name
         self.ansatz_function = ansatz if callable(ansatz) else None
         self.ansatz_name = getattr(ansatz, "__name__", "custom ansatz") if callable(ansatz) else ansatz
         self.optimizer_name = optimizer.lower()
-        self.max_iterations = max_iterations
         self.n_layers = n_layers
         self.optimizer_options = optimizer_options or {}
         
@@ -136,8 +139,10 @@ class VQE:
                 f"optimizer='adam' currently runs on the PennyLane simulator, which supports "
                 f"ansatz in {list(self.SUPPORTED_ANSATZ_PENNYLANE)}; got {ansatz!r}."
             )
-        check_max_iterations(max_iterations)
+        self.max_iterations = choose_max_iterations(max_iterations, self.optimizer_name)
         check_optimizer_options(self.optimizer_options)
+        check_n_starts(n_starts, self.optimizer_options)
+        self.n_starts = n_starts
         
         if field is not None:
             if str(hamiltonian).lower() != "ising":
@@ -409,7 +414,8 @@ class VQE:
         
         # Create optimizer
         optimizer = engine.create_optimizer(self.optimizer_name, self.max_iterations,
-                                            step=spsa_step(self.hamiltonian, shared_angles=False))
+                                            step=spsa_step(self.hamiltonian, shared_angles=False),
+                                            x0=engine.starting_angles(len(job.get_variables())))
         
         # Run optimization
         if engine.verbose:
@@ -533,7 +539,9 @@ class VQE:
         init_scale = float(self.optimizer_options.get("init_scale", 0.1))
         initial_point = self.optimizer_options.get("initial_point", None)
         if initial_point is None:
-            x0 = init_scale * np.random.normal(size=n_params)
+            x0 = engine.starting_angles(n_params)
+            if x0 is None:
+                x0 = init_scale * np.random.normal(size=n_params)
         else:
             x0 = np.array(initial_point, dtype=float)
             if x0.shape != (n_params,):

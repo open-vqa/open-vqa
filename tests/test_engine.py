@@ -100,10 +100,52 @@ def test_errors_print_in_the_old_windows_encoding():
 
 
 @pytest.mark.parametrize("algorithm", [VQE, QAOA])
-@pytest.mark.parametrize("max_iterations", [-5, 0, 1.5, "50", True, None])
+@pytest.mark.parametrize("max_iterations", [-5, 0, 1.5, "50", True])
 def test_wrong_max_iterations_is_refused(algorithm, max_iterations):
     with pytest.raises(ValueError, match="max_iterations must be a positive integer"):
         algorithm(max_iterations=max_iterations)
+
+
+@pytest.mark.parametrize("algorithm", [VQE, QAOA])
+def test_default_max_iterations_suits_the_optimizer(algorithm):
+    for optimizer in ("cobyla", "nelder-mead", "bfgs"):  # these stop by themselves
+        assert algorithm(optimizer=optimizer).max_iterations == 1000
+    for optimizer in ("adam", "spsa"):  # these always run every iteration
+        assert algorithm(optimizer=optimizer).max_iterations == 100
+    assert algorithm(max_iterations=20).max_iterations == 20
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+@pytest.mark.parametrize("algorithm, n_qubits", [
+    (VQE(hamiltonian="H2", max_iterations=15, n_starts=3), 2), (QAOA(graph_size=3, max_iterations=5, n_starts=3), 3),
+], ids=["VQE", "QAOA"])
+def test_the_best_of_several_random_starts_is_kept(backend, algorithm, n_qubits):
+    result = VQA_myQLM(n_qubits=n_qubits, backend=backend, seed=1).run(algorithm)
+    assert len(set(result.start_energies)) == 3  # new random angles each time
+    assert result.energy == min(result.start_energies)
+    assert result.energy == pytest.approx(min(result.intermediate_energies))  # the kept run's own history
+    assert "3 (best kept" in repr(result)
+
+
+def test_first_start_is_the_same_as_a_single_run():
+    one, three = [VQA_myQLM(n_qubits=2, seed=1).run(VQE(hamiltonian="H2", max_iterations=15, n_starts=n)) for n in (1, 3)]
+    assert three.start_energies[0] == pytest.approx(one.energy, abs=1e-6)
+    assert three.energy <= one.energy + 1e-6
+
+
+def test_one_start_is_the_default():
+    result = VQA_myQLM(n_qubits=2, seed=1).run(VQE(hamiltonian="H2", max_iterations=15))
+    assert result.start_energies == [result.energy]
+    assert "Random Starts" not in repr(result)
+
+
+@pytest.mark.parametrize("algorithm", [VQE, QAOA])
+def test_wrong_n_starts_is_refused(algorithm):
+    for n_starts in (0, -1, 1.5, "3", True, None):
+        with pytest.raises(ValueError, match="n_starts must be a positive integer"):
+            algorithm(n_starts=n_starts)
+    with pytest.raises(ValueError, match="remove initial_point"):
+        algorithm(n_starts=2, optimizer_options={"initial_point": [0.1, 0.2]})
 
 
 def test_unknown_optimizer_name_is_refused():

@@ -37,6 +37,7 @@ class VQAResults:
         self.shots: int = None
         self.optimizer_name: str = None
         self.intermediate_energies: list = []
+        self.start_energies: list = []
         self.success: bool = False
         self.error: str = None
     
@@ -54,6 +55,11 @@ class VQAResults:
         if energy and self.shots and self.energy_error is not None:
             energy += f" +/- {self.energy_error:.4f}"
         
+        starts = ""
+        if len(self.start_energies) > 1:
+            starts = (f"{len(self.start_energies)} (best kept; energies {min(self.start_energies):.4f} "
+                      f"to {max(self.start_energies):.4f})")
+        
         lines = [
             "\n" + "=" * 70,
             "VQA OPTIMIZATION RESULTS",
@@ -66,7 +72,7 @@ class VQAResults:
             f"Circuit Depth                : {shown(self.circuit_depth, 'Not measured')}",
             f"Optimizer                    : {self.optimizer_name}",
             f"Function Evaluations         : {shown(self.n_evaluations)}",
-            f"Optimizer Converged          : {shown(self.convergence)}",
+            f"Random Starts                : {starts}" if starts else "",
             f"Shots                        : {shots}",
             f"Execution Time (s)           : {self.wall_time:.2f}",
             f"Backend Used                 : {shown(self.backend)}",
@@ -143,11 +149,26 @@ def check_optimizer_options(optimizer_options) -> None:
         )
 
 
-def check_max_iterations(max_iterations) -> None:
-    """Refuse a number of iterations with which no optimization would run."""
+def choose_max_iterations(max_iterations, optimizer_name: str) -> int:
+    """The largest number of iterations: the given one, or a default that suits the optimizer.
+    
+    COBYLA, Nelder-Mead and BFGS stop by themselves, so their limit can be high. Adam and
+    SPSA always run every iteration.
+    """
+    if max_iterations is None:
+        return 100 if optimizer_name in ("adam", "spsa") else 1000
     if (isinstance(max_iterations, bool) or not isinstance(max_iterations, numbers.Integral)
             or max_iterations < 1):
         raise ValueError(f"max_iterations must be a positive integer, got {max_iterations!r}.")
+    return max_iterations
+
+
+def check_n_starts(n_starts, optimizer_options: dict) -> None:
+    """Refuse a wrong number of starts, and several starts from the same angles."""
+    if isinstance(n_starts, bool) or not isinstance(n_starts, numbers.Integral) or n_starts < 1:
+        raise ValueError(f"n_starts must be a positive integer, got {n_starts!r}.")
+    if n_starts > 1 and optimizer_options.get("initial_point") is not None:
+        raise ValueError("n_starts > 1 needs random starting angles: remove initial_point from optimizer_options.")
 
 
 def warn_unused_optimizer_options(optimizer_options: dict, used: tuple) -> None:
@@ -264,6 +285,7 @@ class VQA_myQLM:
         self.seed = seed
         self.verbose = verbose
         self.raise_on_error = raise_on_error
+        self._extra_start = False  # True while run() tries a second or later start
         
         # Initialize QPU (used for non-PennyLane backends)
         self.qpu = None if self.is_pennylane else get_default_qpu()
@@ -304,11 +326,13 @@ class VQA_myQLM:
                     "optimizer='spsa' runs on the myQLM backend only: it is made for runs with "
                     "shots > 0, which the PennyLane path does not use."
                 )
-            # backend="pennylane" runs the algorithm's PennyLane path; otherwise myQLM
-            if self.is_pennylane and hasattr(algorithm, 'execute_pennylane'):
-                results = algorithm.execute_pennylane(self)
-            else:
-                results = algorithm.execute(self, self.qpu)
+            starts = []
+            for i in range(getattr(algorithm, "n_starts", 1)):
+                self._extra_start = i > 0
+                starts.append(self._run_once(algorithm))
+            self._extra_start = False
+            results = min(starts, key=lambda r: r.energy)
+            results.start_energies = [r.energy for r in starts]
             # results.backend and results.shots are set by the execution path
             # that actually ran (e.g. optimizer="adam" runs on PennyLane)
             results.wall_time = time.time() - start_time
@@ -331,8 +355,23 @@ class VQA_myQLM:
             results.wall_time = time.time() - start_time
             return results
     
+    def _run_once(self, algorithm) -> VQAResults:
+        """One optimization, from one starting point."""
+        # backend="pennylane" runs the algorithm's PennyLane path; otherwise myQLM
+        if self.is_pennylane and hasattr(algorithm, 'execute_pennylane'):
+            return algorithm.execute_pennylane(self)
+        return algorithm.execute(self, self.qpu)
+    
+    def starting_angles(self, n_params: int):
+        """Random starting angles for the second and later starts; None for the first.
+        
+        The first start uses the usual small angles (myQLM draws them between 0 and 1).
+        Those can all lead to the same wrong minimum, so the others use the full circle.
+        """
+        return np.random.uniform(0, 2 * np.pi, n_params) if self._extra_start else None
+    
     def create_optimizer(self, optimizer_name: str = "cobyla", max_iterations: int = 100,
-                         step: float = 1.0):
+                         step: float = 1.0, x0=None):
         """
         Create an optimizer plugin for QLM.
         
@@ -340,6 +379,7 @@ class VQA_myQLM:
             optimizer_name (str): Name of optimizer (cobyla, nelder-mead, bfgs, spsa)
             max_iterations (int): Maximum number of iterations
             step (float): Step length of SPSA (see spsa_step); the others do not use it
+            x0 (array): Starting angles; None lets myQLM draw them
         
         Returns:
             Optimizer plugin for QLM
@@ -350,11 +390,12 @@ class VQA_myQLM:
             return ScipyMinimizePlugin(
                 method=optimizer_name_lower,
                 tol=1e-6,
-                options={"maxiter": max_iterations}
+                options={"maxiter": max_iterations},
+                x0=x0
             )
         elif optimizer_name_lower == "spsa":
             # c is the shift between the two energies compared in each iteration. myQLM's
             # default, 0.01, gives a difference far smaller than the noise of 1000 shots.
-            return SPSAMinimizePlugin(maxiter=max_iterations, a=step, c=0.2)
+            return SPSAMinimizePlugin(maxiter=max_iterations, a=step, c=0.2, x0=x0)
         else:
             raise ValueError(f"Unknown optimizer: {optimizer_name}")

@@ -104,6 +104,27 @@ def test_spsa_is_refused_on_the_pennylane_backend():
         run(engine={"backend": "pennylane"}, optimizer="spsa")
 
 
+class TwoValleys(VQE):
+    """One angle w with energy 0.3 sin(w) + cos(2w): a valley at -0.7 and a deeper one at -1.3."""
+
+    def build_hamiltonian(self, n_qubits):
+        return Observable(2, pauli_terms=[Term(0.3, "X", [0]), Term(1.0, "Z", [1])])
+
+
+def two_valleys_circuit(w):
+    qml.RY(w[0], wires=0)
+    qml.RY(2 * w[0], wires=1)
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+def test_random_starts_find_the_deeper_valley(backend):
+    vqe = TwoValleys(ansatz=two_valleys_circuit, weights_shape=(1,), n_starts=6)
+    result = VQA_myQLM(n_qubits=2, backend=backend, seed=42).run(vqe)
+    assert max(result.start_energies) == pytest.approx(-0.7, abs=1e-4)  # some starts get stuck
+    assert result.energy == pytest.approx(-1.3, abs=1e-4)
+    assert np.sin(result.optimal_parameters["θ_0"]) == pytest.approx(-1.0, abs=1e-3)  # the kept run's own angle
+
+
 def test_lih_runs_and_stays_above_the_exact_energy():
     r = run(n_qubits=4, hamiltonian="LiH", ansatz="ryrz", max_iterations=300)
     assert r.success

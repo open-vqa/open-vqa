@@ -81,7 +81,6 @@ Number of Qubits             : 2
 Circuit Depth                : 9
 Optimizer                    : cobyla
 Function Evaluations         : 197
-Optimizer Converged          : True
 Shots                        : 0 (exact expectation)
 Execution Time (s)           : 2.28
 Backend Used                 : myQLM qat.clinalg.qpu.CLinalg
@@ -172,7 +171,10 @@ Variational Quantum Eigensolver for ground state energy computation.
 - `ansatz` (str): "ryrz", "linear", "ry_chain", a Qiskit circuit ("RealAmplitudes", "EfficientSU2", "TwoLocal") or a PennyLane template name ("StronglyEntanglingLayers", "BasicEntanglerLayers", "RandomLayers"), or your own PennyLane function (see [Your Own PennyLane Circuit](#your-own-pennylane-circuit))
 - `weights_shape` (tuple): Shape of the weights your own PennyLane function takes
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", "spsa" or "adam"
-- `max_iterations` (int): Maximum optimizer iterations
+- `max_iterations` (int): Maximum optimizer iterations (default: 1000, or 100 for Adam and
+  SPSA, which always run every iteration)
+- `n_starts` (int): Number of random starting points to try (default: 1); the lowest energy
+  is kept. See [Several Random Starts](#several-random-starts)
 - `n_layers` (int): Number of ansatz layers
 - `optimizer_options` (dict): e.g. `{"learning_rate": 0.05}` for Adam
 
@@ -189,7 +191,10 @@ Quantum Approximate Optimization Algorithm for combinatorial problems.
 - `problem` (str): "maxcut" (currently the only problem)
 - `graph_size` (int): Number of nodes (= qubits); the engine must use the same `n_qubits`
 - `optimizer` (str): "cobyla", "nelder-mead", "bfgs", "spsa" or "adam"
-- `max_iterations` (int): Maximum optimizer iterations
+- `max_iterations` (int): Maximum optimizer iterations (default: 1000, or 100 for Adam and
+  SPSA, which always run every iteration)
+- `n_starts` (int): Number of random starting points to try (default: 1); the lowest energy
+  is kept. See [Several Random Starts](#several-random-starts)
 - `p` (int): QAOA depth: the number of layers, each a problem layer built from the graph
   and a mixer layer
 
@@ -207,9 +212,7 @@ as a [custom Hamiltonian](#custom-hamiltonian).
 - `build_observable()` → Observable
 - `execute(engine, qpu)` → VQAResults
 
-To solve another problem, override `build_circuit()` and `build_observable()` in a class
-based on `QAOA`. This runs on the myQLM backend; `backend="pennylane"` and
-`optimizer="adam"` refuse it, because they build MaxCut themselves.
+To solve another problem, see [Your Own QAOA Problem](#your-own-qaoa-problem).
 
 #### VQAResults (Container)
 Stores and formats optimization results.
@@ -226,7 +229,10 @@ Stores and formats optimization results.
 - `n_evaluations` (int or None): Objective evaluations performed
 - `intermediate_energies` (list): Objective value of every evaluation (for Adam: after each
   step; `n_evaluations` also counts the evaluations its gradients need)
-- `convergence` (bool or None): The optimizer's own success flag (None for Adam, which runs a fixed number of steps)
+- `start_energies` (list): Energy reached from each random start; all the other results
+  except `wall_time` belong to the best one
+- `convergence` (bool or None): The optimizer's own success flag (None for Adam, which runs a fixed number of steps).
+  It is not in the table: `True` means that the optimizer stopped by itself, not that the energy is right
 - `shots` (int): Shots used (0 = exact expectation values)
 - `wall_time` (float): Execution time in seconds
 - `backend` (str): Simulator that executed the job
@@ -296,7 +302,7 @@ use give a warning.
 | `learning_rate` | 0.01 | Adam's step size: lower it if the energy jumps around, raise it if the energy moves too slowly |
 | `beta1`, `beta2`, `epsilon` | 0.9, 0.999, 1e-8 | Adam's averaging and stability constants |
 | `finite_diff_eps` | 1e-6 | Step of Adam's finite-difference gradients |
-| `initial_point` | random | Starting angles, one per parameter |
+| `initial_point` | random | Starting angles, one per parameter; not together with `n_starts` above 1 |
 | `init_scale` | 0.1 | Spread of the random starting angles |
 
 ## Running PennyLane and Qiskit Circuits on myQLM
@@ -404,6 +410,49 @@ A template that takes several arrays still gets one `weights` array: slice it in
 function. The [PennyLane tutorial](tutorial/pennylane_tutorial.ipynb) also shows
 `pennylane_ansatz_to_qlm` on its own, and compares three circuits.
 
+### Your Own QAOA Problem
+
+Give the energy to minimise and the circuit in a class based on `QAOA`. Here the lowest
+energy, -3, has all three qubits in state 1:
+
+```python
+from qat.core import Observable, Term
+from qiskit import QuantumCircuit
+from qiskit.circuit import Parameter
+
+class OnesProblem(QAOA):
+    def build_observable(self):
+        return Observable(3, pauli_terms=[Term(1.0, "Z", [q]) for q in range(3)])
+
+    def build_circuit(self):
+        gamma, beta = Parameter("γ_0"), Parameter("β_0")
+        circuit = QuantumCircuit(3)
+        for q in range(3):
+            circuit.h(q)
+            circuit.rz(2 * gamma, q)  # the problem
+            circuit.rx(2 * beta, q)   # the mixer
+        return circuit, [gamma, beta]
+
+results = VQA_myQLM(n_qubits=3, seed=1).run(OnesProblem(graph_size=3, max_iterations=300))
+```
+
+This runs on the myQLM backend. `backend="pennylane"` and `optimizer="adam"` refuse it,
+because they build MaxCut themselves.
+
+### Several Random Starts
+
+An optimizer can get stuck far above the lowest energy. Try several starting points and keep
+the best:
+
+```python
+vqe = VQE(hamiltonian="LiH", n_starts=3)
+result = VQA_myQLM(n_qubits=4, seed=1).run(vqe)
+print(result.start_energies)   # the energy from each start; result.energy is the lowest
+```
+
+The first start is the same as without `n_starts`; the others use random angles from the full
+circle. Each start takes as long as one run.
+
 ### Multiple Optimizers Comparison
 
 ```python
@@ -463,14 +512,14 @@ python -c "from qat.qpus import get_default_qpu; print(get_default_qpu())"
 ### Optimization Not Converging
 
 **Solution:** Try these steps:
-1. Check `results.convergence`: it is the optimizer's own success flag, and
-   `False` usually means `max_iterations` ran out (see `results.n_evaluations`)
-2. Increase `max_iterations`
+1. Plot `results.intermediate_energies`: if the energy is still falling at the end, increase
+   `max_iterations`
+2. If it is flat but too high, try several random starts with `n_starts`, or a larger circuit
+   with `n_layers`
 3. Keep `shots=0` (the default) while developing: sampling noise can stall BFGS and Nelder-Mead
 4. Change `optimizer` (try COBYLA first)
-5. Reduce `n_layers`
-6. Try different `seed` values
-7. For Adam, change `learning_rate` (see [Supported Optimizers](#supported-optimizers))
+5. If there are too many angles to tune, reduce `n_layers`
+6. For Adam, change `learning_rate` (see [Supported Optimizers](#supported-optimizers))
 
 ## API Reference
 

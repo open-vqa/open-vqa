@@ -23,7 +23,7 @@ Step-by-step guide, with conda and venv options and checks that everything works
 | Notebook | What you do | Answer to compare with |
 |----------|-------------|------------------------|
 | [vqe_tutorial.ipynb](vqe_tutorial.ipynb) | Find the lowest energy of a 2-qubit model, watch the optimizer, compare optimizers, add measurement noise with its uncertainty, and try SPSA, an optimizer made for it | −0.5, computed exactly in the notebook |
-| [qaoa_tutorial.ipynb](qaoa_tutorial.ipynb) | Solve MaxCut on a triangle, see which splits QAOA picks, compare 1 and 2 layers on a square, solve a problem of your own | Maximum cut 2 (triangle) and 4 (square), and the lowest energy of your own problem, found by checking every choice |
+| [qaoa_tutorial.ipynb](qaoa_tutorial.ipynb) | Solve MaxCut on a triangle, see which splits QAOA picks, compare 1 and 2 layers on a square | Maximum cut 2 (triangle) and 4 (square), found by checking every split |
 | [ising_tutorial.ipynb](ising_tutorial.ipynb) | Solve a chain of spins, change its field to any value, make the chain longer | `exact_energy()`, computed for every run |
 | [pennylane_tutorial.ipynb](pennylane_tutorial.ipynb) | Run PennyLane circuits on myQLM, keep their angles trainable and tune them, use your own PennyLane circuit in VQE, compare three circuits | PennyLane's own result, and `exact_energy()` |
 
@@ -38,11 +38,10 @@ Recommended order: VQE first, then QAOA or the Ising chain; the PennyLane tutori
 
 ## Expected results (with `shots=0`)
 
-- **VQE tutorial:** energy −0.5. COBYLA and BFGS report convergence; Nelder-Mead
-  reaches −0.499995 within its budget.
+- **VQE tutorial:** energy −0.5. COBYLA and BFGS reach it; Nelder-Mead stops at
+  −0.499995 when its budget runs out.
 - **QAOA tutorial:** expected cut 2.0 on the triangle, with probability 1/6 on each
   of the six best splits. On the square: 3.0 with `p=1`, 4.0 with `p=2`.
-  Your own problem (step 6): within 0.01 of −1.
 - With `shots > 0` the numbers change from run to run; the tutorials explain why.
 - The number of evaluations can differ a little between runs, even with `shots=0` and
   the same seed; the energies do not.

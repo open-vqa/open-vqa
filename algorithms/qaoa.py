@@ -12,9 +12,9 @@ import networkx as nx
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
-                            ADAM_OPTIONS, START_OPTIONS, check_max_iterations,
-                            check_optimizer_options, warn_unused_optimizer_options, spsa_step,
-                            measure_final_energy)
+                            ADAM_OPTIONS, START_OPTIONS, check_n_starts,
+                            check_optimizer_options, choose_max_iterations, measure_final_energy,
+                            spsa_step, warn_unused_optimizer_options)
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 import pennylane as qml
 from scipy.optimize import minimize
@@ -30,13 +30,16 @@ class QAOA:
         graph_size (int): Number of graph nodes, which is the number of qubits;
             the engine needs the same n_qubits
         optimizer (str): Classical optimizer - "cobyla", "nelder-mead", "bfgs", "spsa" or "adam" (default: "cobyla")
-        max_iterations (int): Maximum optimization iterations (default: 50)
+        max_iterations (int): Maximum optimization iterations (default: 1000, or 100 for
+            "adam" and "spsa", which always run every iteration)
         p (int): QAOA depth: the number of layers, each a problem layer built from the
             graph and a mixer layer (default: 1)
         optimizer_options (dict): Adam's settings (learning_rate, beta1, beta2, epsilon,
             finite_diff_eps) and, on the PennyLane path, initial_point or init_scale;
             see README "Supported Optimizers". Unknown names are refused, and names
             that a run does not use give a warning.
+        n_starts (int): Number of random starting points to try (default: 1). The lowest
+            energy is kept, which helps when the optimizer gets stuck
     
     Example:
         >>> algorithm = QAOA(
@@ -71,14 +74,14 @@ class QAOA:
         problem: str = "maxcut",
         graph_size: int = 4,
         optimizer: str = "cobyla",
-        max_iterations: int = 50,
+        max_iterations: int = None,
         p: int = 1,
         optimizer_options: dict = None,
+        n_starts: int = 1,
     ):
         self.problem = problem
         self.graph_size = graph_size
         self.optimizer_name = optimizer.lower()
-        self.max_iterations = max_iterations
         self.p = p  # QAOA depth
         self.optimizer_options = optimizer_options or {}
         
@@ -95,8 +98,10 @@ class QAOA:
             raise ValueError(f"graph_size must be an integer of at least 2, got {graph_size!r}.")
         if isinstance(p, bool) or not isinstance(p, int) or p < 1:
             raise ValueError(f"p (the number of QAOA layers) must be a positive integer, got {p!r}.")
-        check_max_iterations(max_iterations)
+        self.max_iterations = choose_max_iterations(max_iterations, self.optimizer_name)
         check_optimizer_options(self.optimizer_options)
+        check_n_starts(n_starts, self.optimizer_options)
+        self.n_starts = n_starts
         
         self.graph = None
         self.n_params = None  # Will be set when building circuit
@@ -244,7 +249,8 @@ class QAOA:
         
         # Create optimizer
         optimizer = engine.create_optimizer(self.optimizer_name, self.max_iterations,
-                                            step=spsa_step(observable, shared_angles=True))
+                                            step=spsa_step(observable, shared_angles=True),
+                                            x0=engine.starting_angles(len(job.get_variables())))
         
         # Run optimization
         if engine.verbose:
@@ -341,7 +347,9 @@ class QAOA:
         init_scale = float(self.optimizer_options.get("init_scale", 0.1))
         initial_point = self.optimizer_options.get("initial_point", None)
         if initial_point is None:
-            x0 = init_scale * np.random.normal(size=n_params)
+            x0 = engine.starting_angles(n_params)
+            if x0 is None:
+                x0 = init_scale * np.random.normal(size=n_params)
         else:
             x0 = np.array(initial_point, dtype=float)
             if x0.shape != (n_params,):
