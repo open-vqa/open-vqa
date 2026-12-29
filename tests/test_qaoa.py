@@ -5,8 +5,11 @@ import warnings
 import networkx as nx
 import numpy as np
 import pytest
+from qat.core import Observable, Term
 from qat.lang.AQASM import Program, X
 from qat.qpus import get_default_qpu
+from qiskit import QuantumCircuit
+from qiskit.circuit import Parameter
 from qiskit.quantum_info import SparsePauliOp, Statevector
 
 from openvqa import VQA_myQLM, QAOA, VQE
@@ -130,6 +133,50 @@ def test_graph_must_have_graph_size_nodes():
     algorithm.graph = graph(TRIANGLE)
     with pytest.raises(ValueError, match="graph_size=4"):
         VQA_myQLM(n_qubits=4).run(algorithm)
+
+
+def test_graph_with_repeated_edges_is_refused():
+    algorithm = QAOA(graph_size=2)
+    algorithm.graph = nx.MultiGraph([(0, 1, {"weight": 2.0}), (0, 1, {"weight": 3.0})])
+    with pytest.raises(ValueError, match="sum of their weights"):
+        VQA_myQLM(n_qubits=2).run(algorithm)
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+def test_graph_with_an_edge_from_a_node_to_itself_is_refused(backend):
+    algorithm = QAOA(graph_size=3)
+    algorithm.graph = graph(TRIANGLE + [(1, 1)])
+    with pytest.raises(ValueError, match="connect a node to itself"):
+        VQA_myQLM(n_qubits=3, backend=backend).run(algorithm)
+
+
+class OnesProblem(QAOA):
+    """A problem other than MaxCut: the lowest energy, -3, has all three qubits in state 1."""
+
+    def build_observable(self):
+        return Observable(3, pauli_terms=[Term(1.0, "Z", [q]) for q in range(3)])
+
+    def build_circuit(self):
+        gamma, beta = Parameter("γ_0"), Parameter("β_0")
+        circuit = QuantumCircuit(3)
+        for q in range(3):
+            circuit.h(q)
+            circuit.rz(2 * gamma, q)
+            circuit.rx(2 * beta, q)
+        return circuit, [gamma, beta]
+
+
+def test_own_problem_runs_on_myqlm():
+    result = VQA_myQLM(n_qubits=3, seed=1).run(OnesProblem(graph_size=3, max_iterations=300))
+    assert result.energy == pytest.approx(-3.0, abs=1e-3)
+
+
+@pytest.mark.parametrize("engine, optimizer", [({"backend": "pennylane"}, "cobyla"), ({}, "adam")],
+                         ids=["PennyLane", "Adam"])
+def test_own_problem_is_refused_on_the_pennylane_path(engine, optimizer):
+    """It used to solve MaxCut instead, without a word."""
+    with pytest.raises(ValueError, match="myQLM backend only"):
+        VQA_myQLM(n_qubits=3, **engine).run(OnesProblem(graph_size=3, optimizer=optimizer))
 
 
 @pytest.mark.parametrize("removed", ["ansatz", "feature_map", "embedding"])

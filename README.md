@@ -74,9 +74,9 @@ print(f"Energy: {results.energy:.10f} (exact minimum: -0.5)")
 ======================================================================
 VQA OPTIMIZATION RESULTS
 ======================================================================
-Status                       : ✓ Completed
+Status                       : Completed
 Objective Value (energy)     : -0.5000000000
-Optimal Parameters           : {'θ_q0_L0_RY': 1.5707953973406406, 'θ_q0_L0_RZ': 2.2056951336360924, ...}
+Optimal Parameters           : {'theta_q0_L0_RY': 1.5707953973406406, 'theta_q0_L0_RZ': 2.2056951336360924, ...}
 Number of Qubits             : 2
 Circuit Depth                : 9
 Optimizer                    : cobyla
@@ -91,8 +91,12 @@ Energy: -0.5000000000 (exact minimum: -0.5)
 
 "H2" here is a small illustrative model, not the hydrogen molecule; see
 [Supported Hamiltonians](#supported-hamiltonians). With `shots > 0` the energy is
-a sampled estimate: it changes between runs and can even fall slightly below the
-exact minimum.
+a sampled estimate, measured ten more times at the final angles: `results.energy` is the
+average and `results.energy_error` its uncertainty, shown after `+/-` in the table.
+It changes between runs and can even fall slightly below the exact minimum.
+
+The table is plain text, so it prints everywhere, also into a log file on Windows. It
+spells θ as `theta`; the names in `results.optimal_parameters` keep the θ.
 
 ### Example 2: QAOA for MaxCut
 
@@ -191,7 +195,8 @@ Quantum Approximate Optimization Algorithm for combinatorial problems.
 
 Assign `algorithm.graph` (a networkx graph with nodes `0..graph_size-1`) before
 running to use a fixed graph; otherwise a random weighted complete graph is
-generated. `results.energy` is minus the expected cut value.
+generated. Join repeated edges into one: a `nx.MultiGraph` is refused.
+`results.energy` is minus the expected cut value.
 
 QAOA always runs its own circuit, built from the graph. To try a general-purpose circuit
 such as `RealAmplitudes` on a MaxCut problem, use VQE with `algorithm.build_observable()`
@@ -202,11 +207,18 @@ as a [custom Hamiltonian](#custom-hamiltonian).
 - `build_observable()` → Observable
 - `execute(engine, qpu)` → VQAResults
 
+To solve another problem, override `build_circuit()` and `build_observable()` in a class
+based on `QAOA`. This runs on the myQLM backend; `backend="pennylane"` and
+`optimizer="adam"` refuse it, because they build MaxCut themselves.
+
 #### VQAResults (Container)
 Stores and formats optimization results.
 
 **Attributes:**
-- `energy` (float): Final objective value (VQE energy; for QAOA, minus the expected cut)
+- `energy` (float): Final objective value (VQE energy; for QAOA, minus the expected cut).
+  With `shots > 0`, the average of ten new measurements at the final angles
+- `energy_error` (float or None): Standard error of `energy`: the true energy of the final
+  angles is usually within two of them. 0 for exact expectation values
 - `optimal_parameters` (dict): Optimized angle of each parameter, by name, on every backend
   (for `ryrz`: `θ_q{qubit}_L{layer}_{gate}`, e.g. `θ_q0_L1_RZ`)
 - `n_qubits` (int): Number of qubits used

@@ -1,4 +1,6 @@
 """The engine: input checks, error handling, warnings and the results table."""
+import contextlib
+import io
 import pathlib
 import warnings
 
@@ -49,6 +51,59 @@ def test_shots_are_used_on_myqlm():
     result = VQA_myQLM(n_qubits=2, shots=1000, seed=42).run(VQE(hamiltonian="H2", max_iterations=50))
     assert result.shots == 1000 and "1000 (sampled)" in repr(result)
     assert np.isfinite(result.energy)
+
+
+@pytest.mark.parametrize("algorithm, n_qubits", [
+    (VQE(hamiltonian="H2", max_iterations=30), 2), (QAOA(graph_size=3, max_iterations=30), 3),
+], ids=["VQE", "QAOA"])
+def test_energy_with_shots_is_measured_again_and_has_an_error_bar(algorithm, n_qubits):
+    result = VQA_myQLM(n_qubits=n_qubits, shots=1000, seed=42).run(algorithm)
+    final = result.intermediate_energies[-10:]  # ten new measurements at the final angles
+    assert result.energy == pytest.approx(np.mean(final))
+    assert result.energy_error == pytest.approx(np.std(final, ddof=1) / np.sqrt(10))
+    assert 0 < result.energy_error < 0.05
+    assert result.n_evaluations == len(result.intermediate_energies)
+    assert f"+/- {result.energy_error:.4f}" in repr(result)
+
+
+@pytest.mark.parametrize("backend", ["qat.simulators.qubit", "pennylane"])
+def test_exact_energy_has_no_error(backend):
+    result = VQA_myQLM(n_qubits=2, backend=backend, seed=42).run(VQE(hamiltonian="H2", max_iterations=30))
+    assert result.energy_error == 0.0
+    assert "+/-" not in repr(result)
+
+
+def print_in_the_old_windows_encoding(run):
+    """Call run() with cp1252 output, as for a pipe or log file on Windows: it has no θ and no check mark."""
+    output = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    with contextlib.redirect_stdout(output):
+        print(run())
+    output.flush()
+    return output.buffer.getvalue().decode("cp1252")
+
+
+@pytest.mark.parametrize("algorithm, n_qubits, angle", [
+    (VQE(ansatz="ryrz", max_iterations=5), 2, "theta_q0_L0_RY"),
+    (VQE(ansatz="RealAmplitudes", max_iterations=5), 2, "theta[0]"),
+    (QAOA(graph_size=3, max_iterations=5), 3, "gamma_0"),
+], ids=["ryrz", "RealAmplitudes", "QAOA"])
+def test_results_print_in_the_old_windows_encoding(algorithm, n_qubits, angle):
+    text = print_in_the_old_windows_encoding(
+        lambda: VQA_myQLM(n_qubits=n_qubits, seed=1, verbose=True).run(algorithm))
+    assert "Completed" in text and angle in text
+
+
+def test_errors_print_in_the_old_windows_encoding():
+    text = print_in_the_old_windows_encoding(
+        lambda: VQA_myQLM(n_qubits=2, raise_on_error=False).run(VQE(hamiltonian="Δ")))
+    assert "Error during execution" in text and "Failed" in text
+
+
+@pytest.mark.parametrize("algorithm", [VQE, QAOA])
+@pytest.mark.parametrize("max_iterations", [-5, 0, 1.5, "50", True, None])
+def test_wrong_max_iterations_is_refused(algorithm, max_iterations):
+    with pytest.raises(ValueError, match="max_iterations must be a positive integer"):
+        algorithm(max_iterations=max_iterations)
 
 
 def test_unknown_optimizer_name_is_refused():

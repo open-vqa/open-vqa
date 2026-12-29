@@ -12,8 +12,9 @@ import networkx as nx
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
-                            ADAM_OPTIONS, START_OPTIONS, check_optimizer_options,
-                            warn_unused_optimizer_options, spsa_step, measure_final_energy)
+                            ADAM_OPTIONS, START_OPTIONS, check_max_iterations,
+                            check_optimizer_options, warn_unused_optimizer_options, spsa_step,
+                            measure_final_energy)
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 import pennylane as qml
 from scipy.optimize import minimize
@@ -94,6 +95,7 @@ class QAOA:
             raise ValueError(f"graph_size must be an integer of at least 2, got {graph_size!r}.")
         if isinstance(p, bool) or not isinstance(p, int) or p < 1:
             raise ValueError(f"p (the number of QAOA layers) must be a positive integer, got {p!r}.")
+        check_max_iterations(max_iterations)
         check_optimizer_options(self.optimizer_options)
         
         self.graph = None
@@ -173,6 +175,15 @@ class QAOA:
         if self.graph is None:
             self.graph = self._create_maxcut_graph(self.graph_size)
         
+        # On a multigraph, graph[u][v] holds the parallel edges, not the weight
+        if self.graph.is_multigraph():
+            raise ValueError(
+                "algorithm.graph must be a simple graph such as nx.Graph: the weights of repeated "
+                "edges would be lost. Join them into one edge with the sum of their weights."
+            )
+        loops = list(nx.selfloop_edges(self.graph))
+        if loops:
+            raise ValueError(f"Graph edges {loops} connect a node to itself, so they can never be cut. Remove them.")
         nodes = sorted(self.graph.nodes())
         if nodes != list(range(len(nodes))):
             raise ValueError(
@@ -247,13 +258,21 @@ class QAOA:
         results.backend = engine.executor_name
         results.shots = nbshots
         record_optimizer_metadata(results, result)
-        if self.optimizer_name == "spsa":
+        if self.optimizer_name == "spsa" or nbshots > 0:
             measure_final_energy(results, qlm_circuit, observable, qpu)
         
         return results
 
     def execute_pennylane(self, engine) -> VQAResults:
         """Execute QAOA using PennyLane when engine backend is PennyLane."""
+        # The PennyLane path builds the MaxCut problem itself and would silently solve
+        # that instead of a problem given by overriding these methods
+        for method in ("build_circuit", "build_observable"):
+            if getattr(type(self), method) is not getattr(QAOA, method):
+                raise ValueError(
+                    f"A custom {method}() runs on the myQLM backend only; backend='pennylane' "
+                    "and optimizer='adam' build MaxCut in PennyLane and would not use it."
+                )
         self._check_engine_qubits(engine)
         warn_pennylane_path(engine, self.optimizer_name)
         used = ADAM_OPTIONS + START_OPTIONS if self.optimizer_name == "adam" else START_OPTIONS

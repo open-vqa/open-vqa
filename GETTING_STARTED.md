@@ -42,7 +42,7 @@ Each line of the results table is explained under [VQAResults](README.md#vqaresu
   [Supported Ansatze](README.md#supported-ansatze) and
   [Supported Optimizers](README.md#supported-optimizers).
 - **Measurement noise:** `VQA_myQLM(..., shots=1000)` estimates each energy from samples,
-  like real hardware.
+  like real hardware. `results.energy_error` says how uncertain the final energy is.
 - **Another simulator:** `VQA_myQLM(..., backend="pennylane")` runs on PennyLane.
 - **Your own problem or circuit:** [Custom Hamiltonian](README.md#custom-hamiltonian) and
   [Custom Ansatz](README.md#custom-ansatz).

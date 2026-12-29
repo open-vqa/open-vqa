@@ -18,8 +18,9 @@ from scipy.sparse.linalg import eigsh
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
 from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylane_path,
-                            ADAM_OPTIONS, START_OPTIONS, check_optimizer_options,
-                            warn_unused_optimizer_options, spsa_step, measure_final_energy)
+                            ADAM_OPTIONS, START_OPTIONS, check_max_iterations,
+                            check_optimizer_options, warn_unused_optimizer_options, spsa_step,
+                            measure_final_energy)
 from openvqa.interop.pennylane import pennylane_ansatz_with_depth, weight_names
 from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
 
@@ -135,6 +136,7 @@ class VQE:
                 f"optimizer='adam' currently runs on the PennyLane simulator, which supports "
                 f"ansatz in {list(self.SUPPORTED_ANSATZ_PENNYLANE)}; got {ansatz!r}."
             )
+        check_max_iterations(max_iterations)
         check_optimizer_options(self.optimizer_options)
         
         if field is not None:
@@ -421,7 +423,7 @@ class VQE:
         results.backend = engine.executor_name
         results.shots = nbshots
         record_optimizer_metadata(results, result)
-        if self.optimizer_name == "spsa":
+        if self.optimizer_name == "spsa" or nbshots > 0:
             measure_final_energy(results, qlm_circuit, self.hamiltonian, qpu)
         
         return results

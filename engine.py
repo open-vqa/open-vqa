@@ -7,6 +7,7 @@ execution, optimization, and result collection across different backends.
 """
 
 import ast
+import numbers
 import re
 import time
 import warnings
@@ -25,6 +26,7 @@ class VQAResults:
     
     def __init__(self):
         self.energy: float = None
+        self.energy_error: Optional[float] = None
         self.optimal_parameters: np.ndarray = None
         self.n_qubits: int = None
         self.circuit_depth: int = None
@@ -48,13 +50,17 @@ class VQAResults:
         else:
             shots = "0 (exact expectation)" if self.shots == 0 else f"{self.shots} (sampled)"
         
+        energy = "" if self.energy is None else f"{self.energy:.10f}"
+        if energy and self.shots and self.energy_error is not None:
+            energy += f" +/- {self.energy_error:.4f}"
+        
         lines = [
             "\n" + "=" * 70,
             "VQA OPTIMIZATION RESULTS",
             "=" * 70,
-            f"Status                       : {'✓ Completed' if self.success else '✗ Failed'}",
+            f"Status                       : {'Completed' if self.success else 'Failed'}",
             f"Error                        : {self.error}" if self.error else "",
-            f"Objective Value (energy)     : {self.energy:.10f}" if self.energy is not None else "",
+            f"Objective Value (energy)     : {energy}" if energy else "",
             f"Optimal Parameters           : {self.optimal_parameters}",
             f"Number of Qubits             : {self.n_qubits}",
             f"Circuit Depth                : {shown(self.circuit_depth, 'Not measured')}",
@@ -66,7 +72,18 @@ class VQAResults:
             f"Backend Used                 : {shown(self.backend)}",
             "=" * 70,
         ]
-        return "\n".join([line for line in lines if line])
+        return plain_text("\n".join([line for line in lines if line]))
+
+
+def plain_text(text: str) -> str:
+    """Spell text in ASCII ("θ_0" becomes "theta_0"), so that it prints everywhere.
+    
+    Windows uses an older encoding for output that is piped or written to a log file,
+    where printing "θ" stops the program with a UnicodeEncodeError.
+    """
+    for letter, name in (("θ", "theta"), ("γ", "gamma"), ("β", "beta"), ("φ", "phi"), ("λ", "lambda")):
+        text = text.replace(letter, name)
+    return text.encode("ascii", "backslashreplace").decode("ascii")
 
 
 def record_optimizer_metadata(results: VQAResults, qlm_result) -> None:
@@ -126,6 +143,13 @@ def check_optimizer_options(optimizer_options) -> None:
         )
 
 
+def check_max_iterations(max_iterations) -> None:
+    """Refuse a number of iterations with which no optimization would run."""
+    if (isinstance(max_iterations, bool) or not isinstance(max_iterations, numbers.Integral)
+            or max_iterations < 1):
+        raise ValueError(f"max_iterations must be a positive integer, got {max_iterations!r}.")
+
+
 def warn_unused_optimizer_options(optimizer_options: dict, used: tuple) -> None:
     """Warn about optimizer_options that this run does not use."""
     unused = sorted(set(optimizer_options) - set(used))
@@ -149,15 +173,29 @@ def spsa_step(observable, shared_angles: bool) -> float:
     return 1.0 / scale if scale > 0 else 1.0
 
 
+# With shots, how many times the energy is measured again at the final angles
+FINAL_MEASUREMENTS = 10
+
+
 def measure_final_energy(results: VQAResults, circuit, observable, qpu) -> None:
-    """Replace results.energy by the energy at results.optimal_parameters.
+    """Replace results.energy by the energy measured again at results.optimal_parameters.
     
-    myQLM's SPSA reports the energy of a shifted trial point instead.
+    With shots, an optimizer reports the lowest of its noisy energies, which is mostly
+    luck and so usually too low. The average of FINAL_MEASUREMENTS new measurements is
+    used instead, with its standard error in results.energy_error. (The error that myQLM
+    itself reports is many times smaller than the real spread, so it is not used.)
+    
+    myQLM's SPSA reports the energy of a shifted trial point, so its energy is computed
+    again without shots too.
     """
     job = circuit.bind_variables(results.optimal_parameters).to_job(
         job_type="OBS", observable=observable, nbshots=results.shots)
-    results.energy = float(qpu.submit(job).value)
-    results.intermediate_energies.append(results.energy)
+    repeats = FINAL_MEASUREMENTS if results.shots > 0 else 1
+    energies = [float(qpu.submit(job).value) for _ in range(repeats)]
+    results.energy = float(np.mean(energies))
+    if repeats > 1:
+        results.energy_error = float(np.std(energies, ddof=1) / np.sqrt(repeats))
+    results.intermediate_energies.extend(energies)
     results.n_evaluations = len(results.intermediate_energies)
 
 
@@ -236,7 +274,7 @@ class VQA_myQLM:
             np.random.seed(seed)
         
         if verbose:
-            print(f"✓ VQA Engine initialized")
+            print("VQA Engine initialized")
             print(f"  Qubits: {n_qubits}")
             print(f"  Backend: {backend} ({self.executor_name})")
             print(f"  Shots: {shots}")
@@ -275,6 +313,8 @@ class VQA_myQLM:
             # that actually ran (e.g. optimizer="adam" runs on PennyLane)
             results.wall_time = time.time() - start_time
             results.success = True
+            if results.shots == 0:
+                results.energy_error = 0.0  # exact expectation values
             
             if self.verbose:
                 print(results)
@@ -284,7 +324,7 @@ class VQA_myQLM:
         except Exception as e:
             if self.raise_on_error:
                 raise
-            print(f"✗ Error during execution: {e}")
+            print(plain_text(f"Error during execution: {e}"))
             results = VQAResults()
             results.success = False
             results.error = f"{type(e).__name__}: {e}"

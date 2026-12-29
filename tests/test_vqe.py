@@ -76,6 +76,14 @@ def test_adam_reaches_the_exact_energy_and_counts_its_evaluations():
     assert r.convergence is None  # a fixed number of steps; convergence is not tested
 
 
+@pytest.mark.parametrize("optimizer", ["cobyla", "nelder-mead", "bfgs", "spsa"])
+def test_energy_with_shots_agrees_with_its_angles(optimizer):
+    """The lowest noisy energy an optimizer saw is mostly luck; it must not be the reported one."""
+    r = run(engine={"shots": 1000}, ansatz="ryrz", optimizer=optimizer, max_iterations=60)
+    exact = energy_on_the_myqlm_circuit(r.optimal_parameters)
+    assert abs(r.energy - exact) < 8 * r.energy_error  # by chance about once in 50,000 runs
+
+
 def test_spsa_copes_with_shot_noise():
     r = run(engine={"shots": 1000}, ansatz="ryrz", optimizer="spsa", max_iterations=150)
     assert r.shots == 1000 and r.backend.startswith("myQLM")
