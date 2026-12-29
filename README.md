@@ -5,7 +5,7 @@ A unified, easy-to-use interface for running Variational Quantum Algorithms (VQA
 ## Features
 
 ✅ **Unified API** - Simple, intuitive interface for VQA algorithms  
-✅ **Two Backends** - the myQLM simulator (circuits built with Qiskit or PennyLane) and PennyLane's `default.qubit`  
+✅ **Two Backends** - the myQLM simulator (circuits built with Qiskit or PennyLane) and PennyLane's `lightning.qubit`  
 ✅ **Pre-built Components** - Illustrative Hamiltonians, ansatze, and optimizers  
 ✅ **Automatic Optimization** - Seamless classical optimization  
 ✅ **Scientific Output** - Result tables that report only what was measured  
@@ -135,7 +135,8 @@ openvqa/
 ├── algorithms/
 │   ├── __init__.py
 │   ├── vqe.py            # VQE algorithm
-│   └── qaoa.py           # QAOA algorithm
+│   ├── qaoa.py           # QAOA algorithm
+│   └── pennylane_run.py  # The PennyLane run that VQE and QAOA share
 ├── interop/
 │   └── pennylane.py         # pennylane_to_qlm, pennylane_ansatz_to_qlm: PennyLane circuits -> myQLM
 ├── mathematical_tools/   # Adam optimizer
@@ -150,7 +151,7 @@ Main execution engine for managing quantum simulations and optimization.
 
 **Parameters:**
 - `n_qubits` (int): Number of qubits (2 for H2, 4 for LiH)
-- `backend` (str): `"qat.simulators.qubit"` (default, myQLM simulator) or `"pennylane"` (PennyLane `default.qubit`); any other name raises
+- `backend` (str): `"qat.simulators.qubit"` (default, myQLM simulator) or `"pennylane"` (PennyLane `lightning.qubit`); any other name raises
 - `shots` (int): Measurement shots; `0` (the default) gives exact expectation values; e.g. `1000` adds the sampling noise of real hardware. Applied on the myQLM path only:
   the PennyLane path (`backend="pennylane"` or `optimizer="adam"`) computes exact values
   and prints a warning when `shots > 0`
@@ -227,8 +228,8 @@ Stores and formats optimization results.
 - `n_qubits` (int): Number of qubits used
 - `circuit_depth` (int or None): Depth of the circuit actually executed (None where not measured)
 - `n_evaluations` (int or None): Objective evaluations performed
-- `intermediate_energies` (list): Objective value of every evaluation (for Adam: after each
-  step; `n_evaluations` also counts the evaluations its gradients need)
+- `intermediate_energies` (list): Objective value of every evaluation. The gradients of Adam
+  and BFGS on PennyLane are computed separately and not counted
 - `start_energies` (list): Energy reached from each random start; all the other results
   except `wall_time` belong to the best one
 - `convergence` (bool or None): The optimizer's own success flag (None for Adam, which runs a fixed number of steps).
@@ -286,9 +287,9 @@ only `ryrz` and PennyLane circuits are available.
 |-----------|---------|----------|
 | **COBYLA** | SciPy, via myQLM's `ScipyMinimizePlugin` | Gradient-free and robust; copes with `shots > 0` |
 | **Nelder-Mead** | SciPy, via myQLM | Simplex-based; needs many iterations and struggles with `shots > 0` |
-| **BFGS** | SciPy, via myQLM | Quasi-Newton with numerical gradients; fast with `shots=0`, stalls on sampling noise |
+| **BFGS** | SciPy, via myQLM | Quasi-Newton; fast with `shots=0`, stalls on sampling noise. Numerical gradients on myQLM, exact ones (much faster) with `backend="pennylane"` |
 | **SPSA** | myQLM's `SPSAMinimizePlugin` | Made for `shots > 0`: compares two energies per iteration, whatever the number of angles. Needs many iterations (try 150 or more); myQLM backend only |
-| **Adam** | OpenVQA `AdamOptimizer` on PennyLane `default.qubit` | Finite-difference gradients, fixed number of steps; `ryrz` and PennyLane templates only. With the myQLM backend it still runs on PennyLane, and prints a warning |
+| **Adam** | OpenVQA `AdamOptimizer` on PennyLane `lightning.qubit` | Exact gradients, fixed number of steps; `ryrz` and PennyLane circuits only. With the myQLM backend it still runs on PennyLane, and prints a warning |
 
 **Which one to use:** start with COBYLA. With `shots=0`, BFGS is often faster. With
 `shots > 0`, use SPSA or COBYLA: BFGS and Nelder-Mead get lost in the sampling noise.
@@ -301,7 +302,7 @@ use give a warning.
 |--------|---------|---------|
 | `learning_rate` | 0.01 | Adam's step size: lower it if the energy jumps around, raise it if the energy moves too slowly |
 | `beta1`, `beta2`, `epsilon` | 0.9, 0.999, 1e-8 | Adam's averaging and stability constants |
-| `finite_diff_eps` | 1e-6 | Step of Adam's finite-difference gradients |
+| `finite_diff_eps` | 1e-6 | Step of Adam's finite-difference gradients. They are used only if your own circuit does not allow exact ones, for example with `float(w[0])` or `math.sin(w[0])` |
 | `initial_point` | random | Starting angles, one per parameter; not together with `n_starts` above 1 |
 | `init_scale` | 0.1 | Spread of the random starting angles |
 
@@ -475,6 +476,9 @@ for opt, energy in results_dict.items():
 No benchmark suite is published yet. The examples above take a few seconds on
 a laptop; exact simulation cost grows exponentially with the number of qubits.
 Every result reports its own `wall_time`, `n_evaluations` and `circuit_depth`.
+
+For exact energies (`shots=0`), `backend="pennylane"` with `optimizer="bfgs"` is usually the
+fastest choice.
 
 ## Troubleshooting
 

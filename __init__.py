@@ -7,7 +7,7 @@ Algorithms (VQA) including VQE and QAOA on multiple quantum backends.
 
 Features:
     - Unified interface for VQA algorithms (VQE, QAOA)
-    - Two backends: the myQLM simulator and PennyLane default.qubit
+    - Two backends: the myQLM simulator and PennyLane lightning.qubit
     - Pre-built ansatze and illustrative Hamiltonians
     - Automatic optimization and result tracking
     - Scientific output formatting

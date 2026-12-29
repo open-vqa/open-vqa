@@ -83,7 +83,7 @@ def test_random_graph_when_none_is_assigned():
 def test_pennylane_path_finds_the_triangle_cut(engine, optimizer):
     result, _ = run(graph(TRIANGLE), engine=engine, optimizer=optimizer, max_iterations=100,
                     optimizer_options={"learning_rate": 0.05})
-    assert result.backend == "PennyLane default.qubit"
+    assert result.backend == "PennyLane lightning.qubit"
     assert -result.energy == pytest.approx(2.0, abs=1e-2)
 
 

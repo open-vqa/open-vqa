@@ -13,7 +13,6 @@ import numpy as np
 from qiskit import QuantumCircuit
 from qiskit.circuit import Parameter
 import pennylane as qml
-from scipy.optimize import minimize
 from scipy.sparse.linalg import eigsh
 from qat.core import Observable, Term
 from qat.interop.qiskit import qiskit_to_qlm
@@ -22,7 +21,7 @@ from openvqa.engine import (VQAResults, record_optimizer_metadata, warn_pennylan
                             check_optimizer_options, choose_max_iterations, measure_final_energy,
                             spsa_step, warn_unused_optimizer_options)
 from openvqa.interop.pennylane import pennylane_ansatz_with_depth, weight_names
-from openvqa.mathematical_tools.adam_optimizer import AdamOptimizer
+from openvqa.algorithms.pennylane_run import optimize_on_pennylane
 
 
 class VQE:
@@ -446,11 +445,6 @@ class VQE:
         warn_pennylane_path(engine, self.optimizer_name)
         used = ADAM_OPTIONS + START_OPTIONS if self.optimizer_name == "adam" else START_OPTIONS
         warn_unused_optimizer_options(self.optimizer_options, used)
-        results = VQAResults()
-        results.optimizer_name = self.optimizer_name
-        # default.qubit is created without shots, so expectations are exact here
-        results.backend = "PennyLane default.qubit"
-        results.shots = 0
         n_qubits = engine.n_qubits
 
         # Build Hamiltonian as pennylane observable
@@ -509,7 +503,6 @@ class VQE:
                         qml.CNOT(wires=[q, q + 1])
                     qml.CNOT(wires=[n_qubits - 1, 0])
 
-        n_params = int(np.prod(weight_shape))
         # Names for results.optimal_parameters, in the order of the flattened weights.
         # They are the same names as on the myQLM path.
         if ansatz_key == 'ryrz':
@@ -518,100 +511,4 @@ class VQE:
         else:
             param_names = weight_names(weight_shape)
 
-        dev = qml.device('default.qubit', wires=n_qubits)
-
-        @qml.qnode(dev)
-        def circuit(params):
-            # The ansatz starts from |0...0> (ryrz adds its own Hadamards),
-            # matching the circuits built on the QLM path
-            ansatz_fn(params)
-            return qml.expval(hamiltonian_pl)
-
-        # Minimise the energy of the PennyLane QNode
-        def cost(p):
-            return float(circuit(p))
-
-        # All-zero angles can be a stationary point (the PennyLane templates then
-        # prepare |0...0>, where every gradient of the H2 model vanishes), so
-        # gradient-based optimizers (Adam, BFGS) cannot move. Start from small random
-        # angles unless the caller provides an initial point, as QAOA does; np.random
-        # is seeded by the engine.
-        init_scale = float(self.optimizer_options.get("init_scale", 0.1))
-        initial_point = self.optimizer_options.get("initial_point", None)
-        if initial_point is None:
-            x0 = engine.starting_angles(n_params)
-            if x0 is None:
-                x0 = init_scale * np.random.normal(size=n_params)
-        else:
-            x0 = np.array(initial_point, dtype=float)
-            if x0.shape != (n_params,):
-                raise ValueError(
-                    f"initial_point must have shape ({n_params},), got {x0.shape}"
-                )
-        method = self.optimizer_name.lower()
-
-        if method == "adam":
-            learning_rate = float(self.optimizer_options.get("learning_rate", 0.01))
-            beta1 = float(self.optimizer_options.get("beta1", 0.9))
-            beta2 = float(self.optimizer_options.get("beta2", 0.999))
-            epsilon = float(self.optimizer_options.get("epsilon", 1e-8))
-            finite_diff_eps = float(self.optimizer_options.get("finite_diff_eps", 1e-6))
-
-            optimizer = AdamOptimizer(
-                learning_rate=learning_rate,
-                beta1=beta1,
-                beta2=beta2,
-                epsilon=epsilon,
-            )
-
-            def finite_difference_grad(x: np.ndarray) -> np.ndarray:
-                grad = np.zeros_like(x, dtype=float)
-                for i in range(x.size):
-                    x_fwd = np.array(x, dtype=float, copy=True)
-                    x_bwd = np.array(x, dtype=float, copy=True)
-                    x_fwd[i] += finite_diff_eps
-                    x_bwd[i] -= finite_diff_eps
-                    grad[i] = (cost(x_fwd) - cost(x_bwd)) / (2.0 * finite_diff_eps)
-                return grad
-
-            x = np.array(x0, dtype=float, copy=True)
-            results.intermediate_energies = []
-            results.n_evaluations = 0
-
-            for _ in range(int(self.max_iterations)):
-                energy = cost(x)
-                results.intermediate_energies.append(float(energy))
-                results.n_evaluations += 1
-
-                grad = finite_difference_grad(x)
-                # Count evaluations done inside finite_difference_grad
-                results.n_evaluations += 2 * x.size
-                x = optimizer.step(x, grad)
-
-            final_energy = cost(x)
-            results.n_evaluations += 1
-            results.energy = float(final_energy)
-            results.optimal_parameters = dict(zip(param_names, np.asarray(x, dtype=float).tolist()))
-            # A fixed number of Adam steps is run; convergence is not tested
-            results.n_qubits = n_qubits
-            return results
-
-        # Record every evaluation, as the myQLM path does
-        def tracked_cost(p):
-            value = cost(p)
-            results.intermediate_energies.append(value)
-            return value
-
-        res = minimize(
-            tracked_cost,
-            x0,
-            method=method.upper() if method in ["cobyla", "nelder-mead"] else None,
-            options={"maxiter": self.max_iterations},
-        )
-
-        results.energy = float(res.fun)
-        results.optimal_parameters = dict(zip(param_names, np.asarray(res.x, dtype=float).tolist()))
-        results.convergence = bool(res.success)
-        results.n_evaluations = len(results.intermediate_energies)
-        results.n_qubits = n_qubits
-        return results
+        return optimize_on_pennylane(engine, self, ansatz_fn, hamiltonian_pl, n_qubits, param_names)

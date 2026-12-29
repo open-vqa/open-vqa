@@ -62,7 +62,7 @@ def test_each_ansatz_gives_the_tutorial_result(ansatz, expected):
 @pytest.mark.parametrize("ansatz", VQE.SUPPORTED_ANSATZ_PENNYLANE)
 def test_pennylane_backend_reaches_the_exact_energy(ansatz):
     r = run(engine={"backend": "pennylane"}, ansatz=ansatz, max_iterations=300)
-    assert r.backend == "PennyLane default.qubit"
+    assert r.backend == "PennyLane lightning.qubit"
     assert r.energy == pytest.approx(H2_EXACT, abs=0.02)
     assert r.energy >= H2_EXACT - 1e-9
 
@@ -70,10 +70,53 @@ def test_pennylane_backend_reaches_the_exact_energy(ansatz):
 def test_adam_reaches_the_exact_energy_and_counts_its_evaluations():
     r = run(ansatz="ryrz", optimizer="adam", max_iterations=150, optimizer_options={"learning_rate": 0.1})
     assert r.energy == pytest.approx(H2_EXACT, abs=0.01)
-    n_params = len(r.optimal_parameters)
-    assert len(r.intermediate_energies) == 150  # one energy per step
-    assert r.n_evaluations == 150 * (1 + 2 * n_params) + 1  # plus the evaluations its gradients need
+    assert r.n_evaluations == len(r.intermediate_energies) == 151  # one per step and the final one
+    assert r.energy == r.intermediate_energies[-1]
     assert r.convergence is None  # a fixed number of steps; convergence is not tested
+
+
+def own_circuit(angle, calls):
+    """RY, RY and a CNOT; angle() is applied to every weight, and calls counts the runs."""
+    def circuit(w):
+        calls.append(1)
+        qml.RY(angle(w[0]), wires=0)
+        qml.RY(angle(w[1]), wires=1)
+        qml.CNOT(wires=[0, 1])
+    return circuit
+
+
+@pytest.mark.parametrize("optimizer", ["adam", "bfgs"])
+def test_exact_gradients_and_finite_differences_agree(optimizer):
+    # float() hides the angles from PennyLane, so the second run needs finite differences
+    results, calls = [], ([], [])
+    for angle, count in zip((lambda a: a, float), calls):
+        vqe = VQE(ansatz=own_circuit(angle, count), weights_shape=(2,), hamiltonian="ising", optimizer=optimizer,
+                  max_iterations=20, optimizer_options={"initial_point": [0.4, 0.9]})
+        results.append(VQA_myQLM(n_qubits=2, backend="pennylane").run(vqe))
+    exact, finite = results
+    assert exact.intermediate_energies == pytest.approx(finite.intermediate_energies, abs=1e-6)
+    assert exact.energy < exact.intermediate_energies[0] - 0.01  # both runs did move
+    assert len(calls[0]) < len(calls[1])  # the exact gradient needs fewer runs of the circuit
+
+
+def test_a_circuit_with_a_matrix_of_the_angles_still_runs_with_adam():
+    def circuit(w):
+        c, s = np.cos(w[0] / 2), np.sin(w[0] / 2)
+        qml.QubitUnitary(np.array([[c, -s], [s, c]]), wires=0)  # the same gate as RY(w[0])
+        qml.CNOT(wires=[0, 1])
+    engine = VQA_myQLM(n_qubits=2, backend="pennylane")
+    options = {"weights_shape": (1,), "optimizer": "adam", "max_iterations": 15, "optimizer_options": {"initial_point": [0.4]}}
+    energies = [engine.run(VQE(ansatz=ansatz, **options)).energy
+                for ansatz in (circuit, lambda w: (qml.RY(w[0], wires=0), qml.CNOT(wires=[0, 1])))]
+    assert energies[0] == pytest.approx(energies[1], abs=1e-6)
+
+
+@pytest.mark.parametrize("optimizer", ["adam", "bfgs", "cobyla"])
+def test_a_mistake_in_your_own_circuit_is_reported(optimizer):
+    def circuit(w):
+        raise RuntimeError("my mistake")
+    with pytest.raises(RuntimeError, match="my mistake"):
+        VQA_myQLM(n_qubits=2, backend="pennylane").run(VQE(ansatz=circuit, weights_shape=(1,), optimizer=optimizer))
 
 
 @pytest.mark.parametrize("optimizer", ["cobyla", "nelder-mead", "bfgs", "spsa"])

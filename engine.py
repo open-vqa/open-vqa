@@ -115,13 +115,13 @@ def record_optimizer_metadata(results: VQAResults, qlm_result) -> None:
 def warn_pennylane_path(engine, optimizer_name: str) -> None:
     """Warn when the PennyLane path runs something other than what the engine asked for.
     
-    The PennyLane path runs on default.qubit with exact expectation values. It is
+    The PennyLane path runs on lightning.qubit with exact expectation values. It is
     used for backend="pennylane" and for optimizer="adam" on any backend.
     """
     changes = []
     if not engine.is_pennylane:
         changes.append(
-            f"optimizer='{optimizer_name}' runs on PennyLane default.qubit, not on the "
+            f"optimizer='{optimizer_name}' runs on PennyLane lightning.qubit, not on the "
             f"requested myQLM backend ({engine.executor_name})"
         )
     if engine.shots > 0:
@@ -240,7 +240,7 @@ class VQA_myQLM:
     Parameters:
         n_qubits (int): Number of qubits to allocate
         backend (str): "qat.simulators.qubit" (default myQLM simulator) or
-            "pennylane" (PennyLane default.qubit); see SUPPORTED_BACKENDS
+            "pennylane" (PennyLane lightning.qubit); see SUPPORTED_BACKENDS
         shots (int): Number of measurement shots, 0 for exact expectation values
             (default: 0; applied on the myQLM path). Use e.g. 1000 to add the
             sampling noise of real hardware.
@@ -290,7 +290,7 @@ class VQA_myQLM:
         # Initialize QPU (used for non-PennyLane backends)
         self.qpu = None if self.is_pennylane else get_default_qpu()
         # Simulator that actually runs the jobs, reported in the results
-        self.executor_name = "PennyLane default.qubit" if self.is_pennylane else _executor_name(self.qpu)
+        self.executor_name = "PennyLane lightning.qubit" if self.is_pennylane else _executor_name(self.qpu)
         
         if seed is not None:
             np.random.seed(seed)
