@@ -389,6 +389,9 @@ print(results.energy, "exact:", vqe.exact_energy(2))
 If it depends on the number of qubits, write `build_hamiltonian(self, n_qubits)` in a class
 based on `VQE` instead.
 
+VQE finds the lowest energy, the ground state. For the first excited state, run it twice with a
+penalty on the ground state: see step 7 of the [features tutorial](tutorial/features_tutorial.ipynb).
+
 ### Real Molecules
 
 PennyLane builds the Hamiltonian of a small molecule from its atoms and their positions. Here
@@ -416,7 +419,9 @@ print(results.energy)   # -1.137284, the exact energy in this basis (STO-3G)
 
 - **Other molecules:** change the atoms, positions and `n_electrons`. LiH needs 12 qubits, water 14.
 - **Fewer qubits:** `molecular_hamiltonian(molecule, active_electrons=2, active_orbitals=3)` keeps
-  only the most important electrons (then `n_electrons = 2`). LiH then needs 6 qubits.
+  only the most important electrons (then `n_electrons = 2`). LiH then needs 6 qubits. Water,
+  BeH2, NH3 and N2 with 4 active electrons in 4 orbitals need 8, and VQE matches the exact energy
+  of that simplified model.
 - **Limits:** without extra packages, PennyLane covers the elements from H to Ne and an even
   number of electrons.
 - `exact_energy()` looks at every number of electrons, so for an ion such as HeH+ it can give
