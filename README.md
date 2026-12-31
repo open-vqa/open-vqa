@@ -6,10 +6,14 @@ A unified, easy-to-use interface for running Variational Quantum Algorithms (VQA
 
 ✅ **Unified API** - Simple, intuitive interface for VQA algorithms  
 ✅ **Two Backends** - the myQLM simulator (circuits built with Qiskit or PennyLane) and PennyLane's `lightning.qubit`  
+✅ **Your Own Problem** - Hamiltonians from myQLM, Qiskit or PennyLane, small molecules, and graphs  
+✅ **Your Own Circuit** - from Qiskit or PennyLane  
 ✅ **Pre-built Components** - Illustrative Hamiltonians, ansatze, and optimizers  
-✅ **Automatic Optimization** - Seamless classical optimization  
+✅ **Automatic Optimization** - Seamless classical optimization, with several random starts if you want  
 ✅ **Scientific Output** - Result tables that report only what was measured  
 ✅ **Clear Errors** - Invalid settings raise immediately with a message  
+
+Try them in the [features tutorial](tutorial/features_tutorial.ipynb).
 
 ## Installation
 
@@ -100,18 +104,21 @@ spells θ as `theta`; the names in `results.optimal_parameters` keep the θ.
 ### Example 2: QAOA for MaxCut
 
 ```python
+import networkx as nx
 from openvqa import VQA_myQLM
 from openvqa.algorithms import QAOA
 
+# The graph to split into two groups: four nodes in a ring
+graph = nx.cycle_graph(4)
+
 # Initialize engine
-engine = VQA_myQLM(n_qubits=4, shots=1000, seed=42)
+engine = VQA_myQLM(n_qubits=4, shots=0, seed=42)
 
 # Create QAOA algorithm
 algorithm = QAOA(
-    problem="maxcut",
-    graph_size=4,
+    graph=graph,
     optimizer="cobyla",
-    max_iterations=50,
+    max_iterations=300,
     p=2
 )
 
@@ -120,7 +127,8 @@ results = engine.run(algorithm)
 
 # Display results
 print(results)
-print(f"Expected cut value: {-results.energy:.6f}")  # energy = -cut
+print(f"Expected cut value: {-results.energy:.4f}")  # energy = -cut; the maximum is 4
+print("Best split:", results.best_split)              # the group (0 or 1) of each node
 ```
 
 ## Architecture
@@ -581,6 +589,10 @@ See docstrings in source files:
 - `openvqa.engine.VQAResults`
 
 ## Examples
+
+To see what OpenVQA can do, open the [features tutorial](tutorial/features_tutorial.ipynb). It
+shows how myQLM, Qiskit and PennyLane work together, with examples to change. All the tutorials
+are listed in [tutorial/README.md](tutorial/README.md).
 
 Run the demo notebooks:
 

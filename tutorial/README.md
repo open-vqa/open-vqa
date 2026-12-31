@@ -1,6 +1,6 @@
 # OpenVQA notebooks
 
-Four tutorials to learn with, and two demos to experiment with. Every notebook
+Five tutorials to learn with, and two demos to experiment with. Every notebook
 runs from top to bottom in about a minute or less, and compares its results
 with an answer you can check yourself.
 
@@ -26,8 +26,10 @@ Step-by-step guide, with conda and venv options and checks that everything works
 | [qaoa_tutorial.ipynb](qaoa_tutorial.ipynb) | Solve MaxCut on a triangle, see which splits QAOA picks, compare 1 and 2 layers on a square | Maximum cut 2 (triangle) and 4 (square), found by checking every split |
 | [ising_tutorial.ipynb](ising_tutorial.ipynb) | Solve a chain of spins, change its field to any value, make the chain longer | `exact_energy()`, computed for every run |
 | [pennylane_tutorial.ipynb](pennylane_tutorial.ipynb) | Run PennyLane circuits on myQLM, keep their angles trainable and tune them, use your own PennyLane circuit in VQE, compare three circuits | PennyLane's own result, and `exact_energy()` |
+| [features_tutorial.ipynb](features_tutorial.ipynb) | See how OpenVQA connects myQLM, Qiskit and PennyLane, and try its main features: your own Hamiltonian, a real molecule, your own graph, several random starts | `exact_energy()`, and the maximum cut of the graph |
 
 Recommended order: VQE first, then QAOA or the Ising chain; the PennyLane tutorial after the Ising chain.
+Want to see everything OpenVQA can do? Open the features tutorial: it is short, and ends with a list of all the features.
 
 ## Demos: experiment
 
@@ -51,6 +53,8 @@ Recommended order: VQE first, then QAOA or the Ising chain; the PennyLane tutori
   optimizer reaches −1, the lowest possible value; in step 4
   SimplifiedTwoDesign and the circuit built from the problem come within about 0.02 of the
   exact energy, StronglyEntanglingLayers stays about 0.26 above it.
+- **Features tutorial:** the hydrogen molecule has −1.137284 Hartree at 0.74 angstrom; the graph has a
+  maximum cut of 6; on LiH, one start stops at −0.9916 and four starts reach −1.9800.
 
 ## Troubleshooting
 

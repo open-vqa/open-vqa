@@ -1,7 +1,8 @@
 # Getting Started with OpenVQA
 
 Your first runs, in a few minutes. The [README](README.md) is the full reference, and the
-[tutorials](tutorial/README.md) teach VQE and QAOA step by step.
+[tutorials](tutorial/README.md) teach VQE and QAOA step by step, and the
+[features tutorial](tutorial/features_tutorial.ipynb) shows everything OpenVQA can do.
 
 ## 1. Install
 
