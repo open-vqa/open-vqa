@@ -311,6 +311,14 @@ def test_h2_molecule_as_in_the_readme(backend):
     assert result.energy == pytest.approx(vqe.exact_energy(n_qubits), abs=1e-6)
 
 
+@pytest.mark.parametrize("ansatz, backend", [(ansatz, "qat.simulators.qubit") for ansatz in TUTORIAL_TABLE]
+                         + [(ansatz, "pennylane") for ansatz in VQE.SUPPORTED_ANSATZ_PENNYLANE])
+def test_every_ansatz_runs_with_one_qubit(ansatz, backend):
+    vqe = VQE(hamiltonian=Observable(1, pauli_terms=[Term(1.0, "Z", [0])]), ansatz=ansatz, max_iterations=200)
+    result = VQA_myQLM(n_qubits=1, backend=backend, seed=1).run(vqe)
+    assert result.energy == pytest.approx(-1.0, abs=1e-3)
+
+
 def test_unknown_hamiltonian_is_refused():
     with pytest.raises(ValueError, match="Unknown Hamiltonian"):
         VQA_myQLM(n_qubits=2).run(VQE(hamiltonian="He"))

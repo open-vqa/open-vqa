@@ -240,7 +240,8 @@ class VQE:
             # Entangling layer (CNOT chain)
             for q in range(n_qubits - 1):
                 qc.cx(q, q + 1)
-            qc.cx(n_qubits - 1, 0)  # Wrap around
+            if n_qubits > 1:  # one qubit has no other to connect to
+                qc.cx(n_qubits - 1, 0)  # Wrap around
         
         return qc, params
     
@@ -290,7 +291,8 @@ class VQE:
         # Add parameterized gates
         for i, param in enumerate(params):
             qc.ry(param, i % n_qubits)
-            qc.cx(i % n_qubits, (i + 1) % n_qubits)
+            if n_qubits > 1:
+                qc.cx(i % n_qubits, (i + 1) % n_qubits)
         
         return qc, params
     
@@ -512,7 +514,8 @@ class VQE:
                         qml.RZ(weights[layer, n_qubits + q], wires=q)
                     for q in range(n_qubits - 1):
                         qml.CNOT(wires=[q, q + 1])
-                    qml.CNOT(wires=[n_qubits - 1, 0])
+                    if n_qubits > 1:
+                        qml.CNOT(wires=[n_qubits - 1, 0])
 
         # Names for results.optimal_parameters, in the order of the flattened weights.
         # They are the same names as on the myQLM path.
